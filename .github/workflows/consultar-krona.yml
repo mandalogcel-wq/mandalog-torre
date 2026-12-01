@@ -1,0 +1,53 @@
+# Consulta avulsa à Krona (SMs em acompanhamento e situação de placas).
+# O repositório é público: o resultado nunca vai para o log. Ele é cifrado com
+# a chave pública RSA informada no disparo e publicado como artefato; só quem
+# tem a chave privada correspondente consegue ler.
+name: Consultar Krona
+
+on:
+  workflow_dispatch:
+    inputs:
+      placas:
+        description: "Placas separadas por vírgula"
+        required: true
+      chave_publica_b64:
+        description: "Chave pública RSA (PEM em base64) para cifrar o resultado"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  consultar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Consultar
+        env:
+          KRONA_EMPRESA: ${{ secrets.KRONA_EMPRESA }}
+          KRONA_USUARIO: ${{ secrets.KRONA_USUARIO }}
+          KRONA_SENHA:   ${{ secrets.KRONA_SENHA }}
+          PLACAS:        ${{ inputs.placas }}
+          SAIDA:         ${{ runner.temp }}/krona.json
+        run: python3 scripts/consultar_krona.py
+      - name: Cifrar
+        env:
+          PUB_B64: ${{ inputs.chave_publica_b64 }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir -p saida
+          echo "$PUB_B64" | base64 -d > pub.pem
+          openssl rand -out chave.bin 32
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in krona.json -out saida/krona.json.enc -pass file:chave.bin
+          openssl pkeyutl -encrypt -pubin -inkey pub.pem -pkeyopt rsa_padding_mode:oaep -in chave.bin -out saida/chave.bin.enc
+          shred -u krona.json chave.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: krona-cifrado
+          path: ${{ runner.temp }}/saida
+          retention-days: 1
