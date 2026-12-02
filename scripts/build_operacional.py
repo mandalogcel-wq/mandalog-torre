@@ -297,16 +297,13 @@ def carregar_esl(hoje: date) -> dict | None:
             "motorista": r.get("mft_mdr_iil_name") or "",
             "protocolo_gr": r.get("mft_mdr_risk_manager_authorization_number") or "",
             "validade_gr": str(r.get("mft_mdr_risk_manager_expiration_date") or "")[:10],
-            "valor_nf": 0.0, "_vistos": set(),
+            "valor_nf": 0.0,
         })
-        # O relatório pode repetir o manifesto (uma linha por destinatário);
-        # só soma valor de linha distinta.
-        chave = (r.get("mft_fis_fit_rpt_id"), r.get("invoices_value"))
-        if chave not in m["_vistos"]:
-            m["_vistos"].add(chave)
-            m["valor_nf"] += num(r.get("invoices_value"))
-    for m in mft.values():
-        del m["_vistos"]
+        # O relatório traz uma linha por destinatário, e `invoices_value` é o
+        # TOTAL do manifesto repetido em todas elas (conferido em 02/12/2026:
+        # manifesto de R$ 23 mil com 17 linhas). Somar as linhas multiplicava o
+        # valor e disparava exigência de SM falsa. Vale o valor, uma vez.
+        m["valor_nf"] = max(m["valor_nf"], num(r.get("invoices_value")))
     print(f"  ESL: {len(mft)} manifestos ({inicio} a {hoje}).")
     return mft
 
