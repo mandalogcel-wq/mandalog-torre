@@ -7,6 +7,7 @@ Cifra um payload por cliente, cada um com a sua senha.
     data/painel-supley.json     -> data/supley.enc     SENHA_SUPLEY
     data/painel-mandalog.json   -> data/mandalog.enc   SENHA_MANDALOG
     data/tv.json                -> data/tv.enc         TV_SENHA
+    data/operacional.json       -> data/operacional.enc SENHA_MANDALOG
 
 Só os arquivos cifrados vão para o repositório. Os JSON em texto claro estão no
 .gitignore e nunca são publicados — quem baixar um .enc sem a senha recebe bytes
@@ -59,6 +60,11 @@ PAYLOADS = [
     # A torre de parede saiu em claro até 26/10/2026. Passou a ter senha própria:
     # a TV abre com a senha no fragmento da URL (#s=...), que o navegador não
     # envia ao servidor.
+    # Torre operacional (operacional.html), uso interno da Mandalog. Mesma senha
+    # do painel Mandalog de propósito: é o mesmo público. A trava de senha
+    # repetida abaixo compara a variável, não só o valor, para permitir isso.
+    {"slug": "operacional", "entrada": "operacional.json",
+     "saida": "operacional.enc", "env": "SENHA_MANDALOG", "obrigatorio": False},
     {"slug": "tv", "entrada": "tv.json", "saida": "tv.enc",
      "env": "TV_SENHA", "obrigatorio": False},
 ]
@@ -176,7 +182,7 @@ def main() -> None:
         # Senha repetida entre clientes anula todo o fatiamento: quem tem a de um
         # decifra o arquivo do outro. É erro de configuração, silencioso, e do
         # tipo que só se descobre no pior momento possível.
-        if senha in senhas:
+        if senha in senhas and senhas[senha] != p["env"]:
             sys.exit(f"{p['env']} é igual a {senhas[senha]}. Cada cliente precisa "
                      "de senha própria — senão a senha de um abre o arquivo do "
                      "outro e o isolamento por payload não vale nada.")

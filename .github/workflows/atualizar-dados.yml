@@ -9,6 +9,7 @@ name: Atualizar dados da operação
 #   N8N_WEBHOOK_URL     URL de produção do workflow "Torre 3C · API GreenMile"
 #   N8N_WEBHOOK_TOKEN   valor do header X-Torre-Token dessa credencial
 #   TV_SENHA            senha da torre de parede (tv.html), própria e ≥ 12 caracteres
+#   ESL_TOKEN           token do Data Export do ESL (relatório 378), opcional
 #   N8N_ALERTA_URL      URL de produção do workflow "Torre · Alerta de Falha"
 #                       (mesmo header X-Torre-Token acima — credencial reaproveitada)
 #
@@ -86,6 +87,15 @@ jobs:
         run: python3 scripts/mesclar_krona.py
       - name: Gerar o payload da torre de parede
         run: python3 scripts/build_tv.py
+
+      # Torre operacional (operacional.html, uso interno): conformidade de cada
+      # veículo em rota — documentos, GR, SM, rota, SAC e ocorrência. O ESL é
+      # opcional: sem ESL_TOKEN ou com o ESL fora, as checagens que dependem
+      # dele saem "sem dado" e o resto publica. Nunca derruba o robô.
+      - name: Gerar a torre operacional
+        env:
+          ESL_TOKEN: ${{ secrets.ESL_TOKEN }}
+        run: python3 scripts/build_operacional.py || echo "aviso: torre operacional não gerada"
       # Um payload por cliente, e a prova de que não vazou nada entre eles.
       # O script confere o arquivo pronto e derruba esta execução se encontrar
       # dado de um cliente no payload de outro — antes de cifrar e publicar.

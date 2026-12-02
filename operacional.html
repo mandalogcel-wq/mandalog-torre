@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Torre operacional · Mandalog</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<!--
+  Torre operacional da Mandalog — USO INTERNO.
+  Decifra data/operacional.enc com a senha do painel Mandalog (WebCrypto,
+  PBKDF2-SHA256 + AES-256-GCM, mesmo formato do index.html). Nada de
+  localStorage/sessionStorage: senha e chave ficam só em memória, e recarregar
+  a página pede a senha de novo — intencional.
+-->
+<style>
+:root{
+  --navy:#16233F; --navy-2:#22334F; --laranja:#EE7623;
+  --paper:#EEF0F3; --surface:#FFF; --rule:#D6DAE1;
+  --ink:#16233F; --ink-2:#4E5A70; --ink-3:#8A94A5;
+  --ok:#1B6B4A; --ok-bg:#E3F1EA; --alerta:#9A5B00; --alerta-bg:#FFF1DC;
+  --falha:#B3202A; --falha-bg:#FBE4E5; --sd:#6B7484; --sd-bg:#ECEEF2;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--paper);color:var(--ink);font:14px/1.5 "IBM Plex Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.topo{background:var(--navy);color:#fff;padding:18px 24px 14px;border-bottom:4px solid var(--laranja)}
+h1{font:700 clamp(24px,3.4vw,38px)/1.05 "Barlow Condensed",sans-serif;text-transform:uppercase;margin:0}
+h1 em{font-style:normal;color:var(--laranja)}
+.sub{font:500 10.5px "IBM Plex Mono",monospace;letter-spacing:.14em;text-transform:uppercase;color:rgba(255,255,255,.65);margin-top:4px}
+.fontes{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.fonte{font:500 10.5px "IBM Plex Mono",monospace;padding:3px 8px;border-radius:3px;background:rgba(255,255,255,.1)}
+.fonte.off{background:rgba(238,118,35,.25)}
+.wrap{max-width:1360px;margin:0 auto;padding:16px 16px 60px}
+.porta{max-width:380px;margin:60px auto;background:var(--surface);padding:28px;border-radius:6px;border:1px solid var(--rule)}
+.porta label{display:block;font-weight:600;margin-bottom:8px}
+.porta input{width:100%;padding:10px;font:inherit;border:1px solid var(--rule);border-radius:4px}
+.porta button{margin-top:12px;width:100%;padding:10px;font:600 14px inherit;background:var(--navy);color:#fff;border:0;border-radius:4px;cursor:pointer}
+.aviso{color:var(--falha);min-height:20px;margin:8px 0 0}
+.resumo{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+.card{background:var(--surface);border:1px solid var(--rule);border-radius:6px;padding:10px 12px;cursor:pointer}
+.card.ativo{outline:2px solid var(--laranja)}
+.card b{display:block;font:700 28px/1 "Barlow Condensed",sans-serif}
+.card span{font-size:12px;color:var(--ink-2)}
+.card b.falha{color:var(--falha)} .card b.alerta{color:var(--alerta)}
+.barra{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.abas{display:flex;background:var(--surface);border:1px solid var(--rule);border-radius:6px;overflow:hidden}
+.abas button{border:0;background:none;padding:8px 14px;font:500 13px inherit;cursor:pointer;color:var(--ink-2)}
+.abas button.on{background:var(--navy);color:#fff}
+select,input[type=search]{font:inherit;padding:7px 10px;border:1px solid var(--rule);border-radius:6px;background:var(--surface)}
+input[type=search]{min-width:200px}
+label.chk{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--ink-2)}
+.tabela{background:var(--surface);border:1px solid var(--rule);border-radius:6px;overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:1080px}
+th{font:600 10.5px "IBM Plex Mono",monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3);text-align:left;padding:10px;border-bottom:1px solid var(--rule);background:#FAFBFC;position:sticky;top:0}
+td{padding:9px 10px;border-bottom:1px solid #EDF0F4;vertical-align:top}
+tr.v{cursor:pointer} tr.v:hover td{background:#F7F9FB}
+.mot{font-weight:600}
+.meta{font:12px "IBM Plex Mono",monospace;color:var(--ink-2)}
+.tag{display:inline-block;font:600 10px "IBM Plex Mono",monospace;padding:1px 6px;border-radius:3px;background:var(--sd-bg);color:var(--sd);margin-left:6px;vertical-align:1px}
+.tag.pend{background:var(--falha-bg);color:var(--falha)}
+.c{display:flex;gap:6px;align-items:flex-start;font-size:12.5px;line-height:1.35}
+.c i{flex:none;width:10px;height:10px;border-radius:50%;margin-top:3px}
+.ok i{background:var(--ok)} .alerta i{background:#E39A1C} .falha i{background:var(--falha)} .sem_dado i{background:#C3C9D3}
+.c.falha{color:var(--falha)} .c.sem_dado{color:var(--sd)}
+tr.det td{background:#FAFBFC;padding:12px 16px 16px}
+.det-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+.det-grid h4{margin:0 0 4px;font:600 11px "IBM Plex Mono",monospace;text-transform:uppercase;letter-spacing:.08em}
+.det-grid ul{margin:0;padding-left:16px;font-size:12.5px;color:var(--ink-2)}
+.vazio{padding:30px;text-align:center;color:var(--ink-3)}
+.rodape{font:11px "IBM Plex Mono",monospace;color:var(--ink-3);margin-top:12px}
+.legenda{font-size:12px;color:var(--ink-2);margin-top:14px;line-height:1.7}
+@media (max-width:640px){.topo{padding:14px 16px}.wrap{padding:12px}}
+</style>
+</head>
+<body>
+<header class="topo">
+  <h1>Torre <em>operacional</em> · Mandalog</h1>
+  <div class="sub" id="sub">Conformidade dos veículos em rota · uso interno</div>
+  <div class="fontes" id="fontes"></div>
+</header>
+
+<main class="wrap">
+  <form class="porta" id="porta" autocomplete="on">
+    <input type="text" name="username" value="torre-operacional" autocomplete="username" hidden>
+    <label for="senha">Senha do painel Mandalog</label>
+    <input id="senha" type="password" autocomplete="current-password" required>
+    <button id="entrar" type="submit">Entrar</button>
+    <p class="aviso" id="aviso" role="status" aria-live="polite"></p>
+  </form>
+
+  <div id="app" hidden>
+    <div class="resumo" id="resumo"></div>
+    <div class="barra">
+      <div class="abas" id="abas">
+        <button data-s="em_rota" class="on">Em rota hoje</button>
+        <button data-s="pendente">Abertos de dias anteriores</button>
+        <button data-s="finalizado">Finalizados hoje</button>
+        <button data-s="todos">Todos</button>
+      </div>
+      <select id="op"><option value="">Todas as operações</option></select>
+      <input id="busca" type="search" placeholder="Motorista, placa, plano, manifesto">
+      <label class="chk"><input type="checkbox" id="soPend"> só com pendência</label>
+    </div>
+    <div class="tabela"><table>
+      <thead><tr>
+        <th style="width:220px">Motorista · placa</th>
+        <th>CT-e / manifesto</th><th>Liberação GR</th><th>SM (Krona)</th>
+        <th>Rota no grupo</th><th>Monitoramento SAC</th><th>Ocorrência</th>
+      </tr></thead>
+      <tbody id="linhas"></tbody>
+    </table></div>
+    <p class="rodape" id="rodape"></p>
+    <div class="legenda">
+      <b>Regras.</b> CT-e/manifesto: coluna EMITIDO e nº de manifesto em toda NF (conferido no ESL quando conectado).
+      GR: liberação vigente na data em Pamcary, GUEP ou Krona; Pamcary exige perfil com cobertura, sem restrição no embarcador e carga dentro do limite do perfil.
+      SM: café com carga acima de R$ 100 mil exige SM postada no grupo.
+      SAC: toda NF com desfecho lançado (no dia é alerta; de dia anterior, falha).
+      Ocorrência: toda NF não entregue precisa de número e motivo na planilha.
+      Cinza = fonte ainda não integrada.
+    </div>
+  </div>
+</main>
+
+<script>
+'use strict';
+const CHECKS = [['documentos','CT-e / manifesto'],['gr','Liberação GR'],['sm','SM (Krona)'],
+                ['rota','Rota no grupo'],['sac','Monitoramento SAC'],['ocorrencia','Ocorrência']];
+const ORDEM = {falha:0, alerta:1, sem_dado:2, ok:3};
+let BASE = null, SENHA = '', aba = 'em_rota', filtroCheck = '', aberto = new Set();
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
+  ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const brDate = iso => iso ? iso.split('-').reverse().join('/') : '';
+const b64bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+
+async function decifrar(env, senha){
+  const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(senha), 'PBKDF2', false, ['deriveKey']);
+  const chave = await crypto.subtle.deriveKey(
+    {name:'PBKDF2', salt:b64bytes(env.salt), iterations:env.iter, hash:'SHA-256'},
+    material, {name:'AES-GCM', length:256}, false, ['decrypt']);
+  const claro = await crypto.subtle.decrypt({name:'AES-GCM', iv:b64bytes(env.iv)}, chave, b64bytes(env.ct));
+  return JSON.parse(new TextDecoder().decode(claro));
+}
+
+async function carregar(){
+  const r = await fetch('data/operacional.enc?t=' + Date.now(), {cache:'no-store'});
+  if(!r.ok) throw new Error('arquivo');
+  return decifrar(await r.json(), SENHA);
+}
+
+function noRecorte(v){
+  if(aba === 'todos') return true;
+  if(aba === 'finalizado') return v.situacao === 'finalizado' || v.situacao === 'encerrado';
+  return v.situacao === aba;
+}
+
+function filtrados(){
+  const op = document.getElementById('op').value;
+  const q = document.getElementById('busca').value.trim().toUpperCase();
+  const so = document.getElementById('soPend').checked;
+  return BASE.veiculos.filter(v => {
+    if(!noRecorte(v)) return false;
+    if(op && v.operacao !== op) return false;
+    if(so && !Object.values(v.checks).some(c => c.estado === 'falha' || c.estado === 'alerta')) return false;
+    if(filtroCheck && !['falha','alerta'].includes(v.checks[filtroCheck].estado)) return false;
+    if(q){
+      const alvo = [v.motorista, v.placa, ...(v.planos||[]), ...(v.manifestos||[])].join(' ').toUpperCase();
+      if(!alvo.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function celula(c){
+  return `<div class="c ${c.estado}"><i aria-hidden="true"></i><span>${esc(c.texto)}</span></div>`;
+}
+
+function render(){
+  // resumo: sobre o recorte da aba, sem os demais filtros
+  const base = BASE.veiculos.filter(noRecorte);
+  const cards = [['', 'Veículos no recorte', base.length, '']];
+  for(const [k, rot] of CHECKS){
+    const f = base.filter(v => v.checks[k].estado === 'falha').length;
+    const a = base.filter(v => v.checks[k].estado === 'alerta').length;
+    const sd = base.length && base.every(v => v.checks[k].estado === 'sem_dado');
+    cards.push([k, rot + (sd ? ' · sem integração' : ' · pendências'), sd ? '—' : f + a, f ? 'falha' : a ? 'alerta' : '']);
+  }
+  document.getElementById('resumo').innerHTML = cards.map(([k, rot, n, cls]) =>
+    `<div class="card ${filtroCheck === k && k ? 'ativo' : ''}" data-k="${k}" role="button" tabindex="0">
+       <b class="${cls}">${n}</b><span>${esc(rot)}</span></div>`).join('');
+  document.querySelectorAll('.card').forEach(el => el.onclick = () => {
+    filtroCheck = filtroCheck === el.dataset.k ? '' : el.dataset.k; render();
+  });
+
+  const lista = filtrados();
+  const tb = document.getElementById('linhas');
+  if(!lista.length){
+    tb.innerHTML = `<tr><td colspan="7" class="vazio">Nenhum veículo neste recorte.</td></tr>`;
+  } else {
+    tb.innerHTML = lista.map(v => {
+      const id = v.data + '|' + v.placa + '|' + v.operacao;
+      const cont = v.contagem || {};
+      const prog = v.nfs ? `${cont.entregue||0}/${v.nfs} NF entregues` : '';
+      const dia = v.data !== BASE.hoje ? `<span class="tag pend">saída ${brDate(v.data)}</span>` : '';
+      let h = `<tr class="v" data-id="${esc(id)}">
+        <td><div class="mot">${esc(v.motorista)}${dia}</div>
+          <div class="meta">${esc(v.placa)} · ${esc(v.perfil || '')}</div>
+          <div class="meta">${esc(v.operacao)}${v.trecho ? ' · ' + esc(v.trecho) : ''}</div>
+          <div class="meta">${esc(prog)}${v.planos && v.planos.length ? ' · plano ' + esc(v.planos.join(', ')) : ''}</div></td>
+        ${CHECKS.map(([k]) => `<td>${celula(v.checks[k])}</td>`).join('')}</tr>`;
+      if(aberto.has(id)){
+        h += `<tr class="det"><td colspan="7"><div class="det-grid">${CHECKS.map(([k, rot]) => {
+          const c = v.checks[k];
+          const itens = (c.detalhe || []).map(d => `<li>${esc(d)}</li>`).join('') || '<li>—</li>';
+          return `<div><h4 class="${c.estado}">${esc(rot)}</h4><ul>${itens}</ul></div>`;
+        }).join('')}</div>
+        <p class="meta" style="margin:10px 0 0">Manifestos: ${esc((v.manifestos||[]).join(', ') || '—')}${v.peso_kg ? ' · ' + v.peso_kg.toLocaleString('pt-BR') + ' kg' : ''}</p></td></tr>`;
+      }
+      return h;
+    }).join('');
+    tb.querySelectorAll('tr.v').forEach(tr => tr.onclick = () => {
+      const id = tr.dataset.id; aberto.has(id) ? aberto.delete(id) : aberto.add(id); render();
+    });
+  }
+  document.querySelectorAll('#abas button').forEach(b => b.classList.toggle('on', b.dataset.s === aba));
+  document.getElementById('rodape').textContent =
+    `${lista.length} veículos · janela: hoje e ${BASE.janela_dias} dias anteriores (só os ainda abertos) · dados gerados em ${new Date(BASE.gerado_em).toLocaleString('pt-BR')}`;
+}
+
+function montar(){
+  const f = BASE.fontes || {};
+  const nomes = [['planilha','Planilha'],['greenmile','GreenMile'],['gr_planilha','GR (planilha + Pamcary)'],['esl','ESL'],['conecto','Grupos WhatsApp']];
+  document.getElementById('fontes').innerHTML = nomes.map(([k, n]) =>
+    `<span class="fonte ${f[k] ? '' : 'off'}">${f[k] ? '●' : '○'} ${esc(n)}${f[k] ? '' : ' · sem integração'}</span>`).join('');
+  const ops = [...new Set(BASE.veiculos.map(v => v.operacao))].sort();
+  const sel = document.getElementById('op'), atual = sel.value;
+  sel.innerHTML = '<option value="">Todas as operações</option>' +
+    ops.map(o => `<option ${o === atual ? 'selected' : ''}>${esc(o)}</option>`).join('');
+  render();
+}
+
+document.getElementById('abas').onclick = e => {
+  const b = e.target.closest('button'); if(!b) return; aba = b.dataset.s; render();
+};
+['op','busca','soPend'].forEach(id => document.getElementById(id).addEventListener('input', render));
+
+document.getElementById('porta').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const aviso = document.getElementById('aviso');
+  if(!crypto.subtle){ aviso.textContent = 'Abra pelo endereço https — o navegador bloqueia a decifragem fora dele.'; return; }
+  aviso.textContent = 'Abrindo…';
+  SENHA = document.getElementById('senha').value;
+  try{
+    BASE = await carregar();
+  }catch(e){
+    SENHA = '';
+    aviso.textContent = e.message === 'arquivo' ? 'Dados ainda não publicados.' : 'Senha incorreta.';
+    return;
+  }
+  document.getElementById('porta').hidden = true;
+  document.getElementById('app').hidden = false;
+  montar();
+  // O robô publica a cada ~15 min; busca de novo a cada 5.
+  setInterval(async () => { try{ BASE = await carregar(); montar(); }catch(_){} }, 5 * 60 * 1000);
+});
+</script>
+</body>
+</html>

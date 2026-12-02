@@ -61,6 +61,18 @@ ABAS_POR_GID = {
     447429539: "arcor.csv",
 }
 
+# Abas de gerenciamento de risco, só para a torre operacional (uso interno).
+# Vão para data/raw/gr/, e não para data/raw/: o build_data.py trata todo CSV
+# solto em data/raw/ como aba de café. Falta delas só avisa — a torre mostra a
+# checagem de GR sem dado, o resto publica normalmente.
+ABAS_GR_POR_GID = {
+    238865965: "gr/gerenciamento.csv",     # GERENCIAMENTO DE RISCO
+    1198783016: "gr/pamcary-guep.csv",     # PANCARI - GUEP
+}
+# O extrato Telerisco da Pamcary é colado numa aba própria a cada atualização;
+# casa por nome contendo "TELERISCO" (aba nova não tem gid conhecido).
+ABA_TELERISCO = "TELERISCO"
+
 ESCOPO = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
 
 
@@ -153,6 +165,20 @@ def main() -> None:
                   f"{arquivo} não será atualizado.")
             continue
         salvar(ws, arquivo, f"{ws.title} (gid {gid})")
+
+    (DESTINO / "gr").mkdir(parents=True, exist_ok=True)
+    for gid, arquivo in ABAS_GR_POR_GID.items():
+        ws = por_gid.get(gid)
+        if ws is None:
+            print(f"  aviso: aba de GR de gid {gid} não encontrada — "
+                  f"{arquivo} não será atualizado.")
+            continue
+        salvar(ws, arquivo, f"{ws.title} (gid {gid})")
+    tele = [w for w in disponiveis.values() if ABA_TELERISCO in achatar(w.title)]
+    if tele:
+        salvar(tele[0], "gr/telerisco.csv", tele[0].title)
+    else:
+        print("  aviso: aba do extrato Telerisco (Pamcary) não encontrada.")
 
 
 if __name__ == "__main__":

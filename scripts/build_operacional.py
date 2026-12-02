@@ -1,0 +1,613 @@
+#!/usr/bin/env python3
+"""
+Torre operacional da Mandalog: conformidade de cada veículo em rota.
+
+Uso interno. Gera `data/operacional.json`, que o cifrar.py transforma em
+`data/operacional.enc` com a mesma senha do painel Mandalog (SENHA_MANDALOG) e
+que `operacional.html` decifra no navegador.
+
+Roda depois de build_data.py, mesclar_greenmile.py e mesclar_krona.py: usa o
+`operacao.json` (café, já com o desfecho do GreenMile) e o `viagens.json`
+(Arcor e Supley) que eles deixam prontos, e relê os CSVs crus só para as
+colunas que o painel da 3C não precisa (ocorrência, protocolo).
+
+Uma linha do painel é **um veículo num dia** (placa + data de saída). Para cada
+um, seis checagens, cada uma com estado `ok`, `alerta`, `falha` ou `sem_dado`:
+
+  1. documentos   CT-e emitido (coluna EMITIDO) e manifesto lançado em todas
+                  as NFs; com ESL_TOKEN, confere o manifesto no ESL.
+  2. gr           liberação vigente na data da viagem em ao menos uma GR:
+                  Pamcary, GUEP ou Krona (abas GERENCIAMENTO DE RISCO e
+                  PANCARI - GUEP) ou o protocolo do motorista no ESL.
+  3. sm           café: carga acima de R$ 100 mil exige SM. O valor vem do
+                  ESL (valor das NFs do manifesto). A prova de SM postada no
+                  grupo depende da integração com o Conecto — até lá, a
+                  checagem diz quem precisa de SM, mas não confirma.
+  4. rota         rota adiantada no grupo do motorista antes do carregamento.
+                  Depende da integração com o Conecto: sai `sem_dado`.
+  5. sac          monitoramento do SAC: toda NF com desfecho lançado. No dia,
+                  NF sem apontamento é alerta; de dia anterior, é falha.
+  6. ocorrencia   toda NF não entregue tem ocorrência com número e motivo.
+
+Regra da casa (mesma do painel da 3C): "sem apontamento" nunca é somado a
+"pendente". Aqui ele pesa na checagem do SAC, não na de entrega.
+"""
+from __future__ import annotations
+
+import csv
+import json
+import os
+import re
+import sys
+import time
+import unicodedata
+import urllib.error
+import urllib.request
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+DADOS = RAIZ / "data"
+RAW = DADOS / "raw"
+GR_DIR = RAW / "gr"
+SAIDA = DADOS / "operacional.json"
+
+BRT = timezone(timedelta(hours=-3))
+JANELA_DIAS = 3              # dias anteriores que ainda aparecem (abertos)
+LIMITE_SM = 100_000.0        # R$: acima disso o café exige SM
+
+# Operação -> arquivo cru, para reler as colunas de ocorrência.
+ARQUIVO_DA_OPERACAO = {
+    "Café · SJC": "cafe-sjc",
+    "Café · Guarulhos": "cafe-gru",
+    "Café · Itapeva": "cafe-itapeva",
+    "Café · CD Sumaré": "cafe-sumare",
+    "Café · Meso Marília": "cafe-sumare",
+    "Café · Meso Bauru": "cafe-sumare",
+}
+
+# Colunas de ocorrência por layout (índice, como no build_data.py: as abas de
+# café têm cabeçalho duplicado e não podem ser lidas por nome).
+#   numero: onde a operação lança o número da ocorrência
+#   motivo: texto complementar ao STATUS SAC
+OCORRENCIA_COL = {
+    # SJC, Guarulhos e Itapeva: PROTOCOLO (24) e RETORNO/DIVERGÊNCIA (25)
+    "padrao": {"numero": 24, "motivo": 25, "status_nota": 22},
+    # Sumaré: OCORRÊNCIA (18), SENHA REENTREGA (22), COMPLEMENTO (9)
+    "cafe-sumare": {"numero": 18, "motivo": 9, "senha": 22},
+}
+
+DATA_RE = re.compile(r"(\d{1,2})/(\d{1,2})/(\d{2,4})")
+
+
+# ---------------------------------------------------------------- utilidades
+def sem_acento(v: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", v or "")
+                   if unicodedata.category(c) != "Mn").upper().strip()
+
+
+def norm_placa(v: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", (v or "").upper())
+
+
+def norm_nome(v: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^A-Z ]", " ", sem_acento(v))).strip()
+
+
+def datas_em(v: str) -> list[date]:
+    out = []
+    for d, m, a in DATA_RE.findall(v or ""):
+        a = int(a) + (2000 if len(a) == 2 else 0)
+        try:
+            out.append(date(a, int(m), int(d)))
+        except ValueError:
+            pass
+    return out
+
+
+def br(d: date | str | None) -> str:
+    if not d:
+        return ""
+    if isinstance(d, str):
+        d = date.fromisoformat(d)
+    return d.strftime("%d/%m/%Y")
+
+
+def chk(estado: str, texto: str, detalhe: list | None = None, **extra) -> dict:
+    out = {"estado": estado, "texto": texto}
+    if detalhe:
+        out["detalhe"] = detalhe
+    out.update(extra)
+    return out
+
+
+def ler_csv(caminho: Path) -> list[list[str]]:
+    if not caminho.exists():
+        return []
+    with caminho.open(encoding="utf-8-sig", newline="") as fh:
+        return list(csv.reader(fh))
+
+
+def cel(linha: list[str], i: int) -> str:
+    return linha[i].strip() if 0 <= i < len(linha) else ""
+
+
+# ------------------------------------------------------------- GR (planilha)
+def carregar_gr() -> tuple[dict, dict]:
+    """Liberações de GR por placa e por nome de motorista.
+
+    Cada liberação: {"gr", "codigo", "validade" (ISO), "status", "fonte"}.
+    """
+    por_placa: dict[str, list] = defaultdict(list)
+    por_nome: dict[str, list] = defaultdict(list)
+
+    def add(placas, nome, lib):
+        if not lib["validade"] and not lib["codigo"] and not lib["status"]:
+            return
+        for p in placas:
+            if p:
+                por_placa[p].append(lib)
+        if nome:
+            por_nome[nome].append(lib)
+
+    # GERENCIAMENTO DE RISCO: 2 linhas de cabeçalho; uma linha por motorista.
+    for l in ler_csv(GR_DIR / "gerenciamento.csv")[2:]:
+        nome = norm_nome(cel(l, 1))
+        placas = [norm_placa(cel(l, 6)), norm_placa(cel(l, 7))]
+        guep = cel(l, 16)
+        dg = datas_em(guep)
+        add(placas, nome, {"gr": "GUEP (3C)", "codigo": "" if dg else guep,
+                           "validade": max(dg).isoformat() if dg else "",
+                           "status": cel(l, 18), "fonte": "planilha · GR"})
+        dp = datas_em(cel(l, 19))
+        add(placas, nome, {"gr": "Pamcary", "codigo": "",
+                           "validade": max(dp).isoformat() if dp else "",
+                           "status": cel(l, 20), "fonte": "planilha · GR"})
+        dk = datas_em(cel(l, 22))
+        add(placas, nome, {"gr": "Krona", "codigo": cel(l, 25) or cel(l, 21),
+                           "validade": max(dk).isoformat() if dk else "",
+                           "status": cel(l, 21), "fonte": "planilha · GR"})
+
+    # PANCARI - GUEP: uma linha por consulta.
+    for l in ler_csv(GR_DIR / "pamcary-guep.csv")[1:]:
+        nome = norm_nome(cel(l, 2))
+        placas = [norm_placa(cel(l, 3))]
+        dp = datas_em(cel(l, 6))
+        if cel(l, 5) or dp:
+            add(placas, nome, {"gr": "Pamcary", "codigo": cel(l, 5),
+                               "validade": max(dp).isoformat() if dp else "",
+                               "status": "", "fonte": "planilha · Pamcary/GUEP"})
+        dg = datas_em(cel(l, 11))
+        if cel(l, 10) or cel(l, 12) or dg:
+            add(placas, nome, {"gr": "GUEP", "codigo": cel(l, 12) or cel(l, 10),
+                               "validade": max(dg).isoformat() if dg else "",
+                               "status": "", "fonte": "planilha · Pamcary/GUEP"})
+    # Extrato Telerisco da Pamcary (aba com "TELERISCO" no nome). Lido por nome
+    # de coluna: é colado inteiro a cada extrato novo. Sem placa: casa pelo nome.
+    #
+    # "VIGENTE" não basta. No extrato de 02/12/2026, 105 de 239 motoristas
+    # vigentes tinham "PERFIL SEM COBERTURA PARA APOLICE CONTRATADA" e 104
+    # estavam "Restrito no Embarcador" — liberados para a Pamcary, não para
+    # carregar pela nossa apólice. O limite do perfil também conta: carga acima
+    # dele não está coberta.
+    tele = ler_csv(GR_DIR / "telerisco.csv")
+    if tele:
+        cab = [sem_acento(c) for c in tele[0]]
+        ix = {k: cab.index(k) for k in ("NOME", "PERFIL", "DATA VIGENCIA",
+              "PROTOCOLO", "STATUS", "OBSERVACAO") if k in cab}
+        for l in tele[1:]:
+            g = lambda k: cel(l, ix[k]) if k in ix else ""
+            nome = norm_nome(g("NOME"))
+            if not nome:
+                continue
+            perfil = sem_acento(g("PERFIL"))
+            if "SEM COBERTURA" in perfil:
+                limite = 0.0
+            elif "PLENO" in perfil:
+                limite = float("inf")
+            else:
+                m = re.search(r"ATE R\$ ?([\d.]+)", perfil)
+                limite = float(m.group(1).replace(".", "")) if m else 0.0
+            bloqueio = []
+            if limite == 0:
+                bloqueio.append("perfil sem cobertura para a apólice")
+            if "RESTRITO" in sem_acento(g("OBSERVACAO")):
+                bloqueio.append("restrito no embarcador")
+            dv = datas_em(g("DATA VIGENCIA"))
+            add([], nome, {"gr": "Pamcary", "codigo": g("PROTOCOLO"),
+                           "validade": max(dv).isoformat() if dv else "",
+                           "status": g("STATUS").title(), "fonte": "extrato Telerisco",
+                           "limite": limite, "bloqueio": bloqueio})
+    return por_placa, por_nome
+
+
+def buscar_nome(por_nome: dict, motorista: str) -> list:
+    """Nome exato; senão primeiro + último nome (o extrato abrevia: 'NT')."""
+    n = norm_nome(motorista)
+    if not n:
+        return []
+    if n in por_nome:
+        return list(por_nome[n])
+    partes = n.split()
+    achados = []
+    for k, libs in por_nome.items():
+        kp = k.split()
+        if len(partes) > 1 and kp and kp[0] == partes[0] and \
+                (kp[-1] == partes[-1] or (len(kp) > 1 and kp[-2] == partes[-1])):
+            achados.extend(libs)
+    return achados
+
+
+# ----------------------------------------------------------------------- ESL
+def carregar_esl(hoje: date) -> dict | None:
+    """Relatório 378 (manifestos) do ESL, indexado pelo número do manifesto.
+
+    Sem ESL_TOKEN ou com o ESL fora, devolve None e o painel mostra a checagem
+    como `sem_dado` — nunca derruba a atualização.
+    """
+    tok = os.environ.get("ESL_TOKEN", "").strip()
+    if not tok:
+        print("  aviso: ESL_TOKEN não definido — documentos e valor da carga "
+              "saem só da planilha.")
+        return None
+    inicio = hoje - timedelta(days=JANELA_DIAS + 2)
+    corpo = json.dumps({"search": {"manifests": {
+        "service_date": f"{inicio.isoformat()} - {hoje.isoformat()}"}},
+        "page": "1", "per": "1000"}).encode()
+    for tentativa in range(4):
+        req = urllib.request.Request(
+            "https://mandalog.eslcloud.com.br/api/analytics/reports/378/data",
+            data=corpo, method="GET",
+            headers={"Authorization": f"Bearer {tok}",
+                     "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=90) as r:
+                linhas = json.loads(r.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as e:
+            if e.code == 429 and tentativa < 3:
+                time.sleep(8 * (tentativa + 1))
+                continue
+            print(f"  aviso: ESL respondeu HTTP {e.code} — seguindo sem ESL.")
+            return None
+        except Exception as e:  # noqa: BLE001
+            print(f"  aviso: ESL indisponível ({e.__class__.__name__}) — "
+                  "seguindo sem ESL.")
+            return None
+    else:
+        return None
+    if isinstance(linhas, dict):
+        linhas = linhas.get("data") or []
+
+    def num(v):
+        try:
+            return float(str(v).replace(",", "."))
+        except (TypeError, ValueError):
+            return 0.0
+
+    mft: dict[str, dict] = {}
+    for r in linhas:
+        n = str(r.get("sequence_code") or "").strip()
+        if not n:
+            continue
+        m = mft.setdefault(n, {
+            "data": str(r.get("service_date") or "")[:10],
+            "placa": norm_placa(r.get("mft_vie_license_plate") or ""),
+            "motorista": r.get("mft_mdr_iil_name") or "",
+            "protocolo_gr": r.get("mft_mdr_risk_manager_authorization_number") or "",
+            "validade_gr": str(r.get("mft_mdr_risk_manager_expiration_date") or "")[:10],
+            "valor_nf": 0.0, "_vistos": set(),
+        })
+        # O relatório pode repetir o manifesto (uma linha por destinatário);
+        # só soma valor de linha distinta.
+        chave = (r.get("mft_fis_fit_rpt_id"), r.get("invoices_value"))
+        if chave not in m["_vistos"]:
+            m["_vistos"].add(chave)
+            m["valor_nf"] += num(r.get("invoices_value"))
+    for m in mft.values():
+        del m["_vistos"]
+    print(f"  ESL: {len(mft)} manifestos ({inicio} a {hoje}).")
+    return mft
+
+
+# ----------------------------------------------------------------- checagens
+def check_documentos(nfs: list[dict], esl: dict | None) -> dict:
+    sem_cte = [n["nf"] for n in nfs if not n.get("emitido")]
+    sem_mft = [n["nf"] for n in nfs if not n.get("manifesto")]
+    manifestos = sorted({n["manifesto"] for n in nfs if n.get("manifesto")})
+    det = []
+    if sem_cte:
+        det.append(f"{len(sem_cte)} NF sem CT-e emitido: {', '.join(sem_cte[:8])}")
+    if sem_mft:
+        det.append(f"{len(sem_mft)} NF sem manifesto: {', '.join(sem_mft[:8])}")
+    fora_esl = []
+    if esl is not None:
+        fora_esl = [m for m in manifestos if m not in esl]
+        if fora_esl:
+            det.append(f"manifesto não encontrado no ESL: {', '.join(fora_esl)}")
+    if sem_cte or sem_mft:
+        return chk("falha", f"{len(set(sem_cte) | set(sem_mft))} de {len(nfs)} NF "
+                   "sem documento", det, manifestos=manifestos)
+    if fora_esl:
+        return chk("alerta", "manifesto fora do ESL", det, manifestos=manifestos)
+    fonte = "conferido no ESL" if esl is not None else "pela planilha"
+    return chk("ok", f"CT-e e manifesto {', '.join(manifestos)} ({fonte})",
+               det, manifestos=manifestos)
+
+
+def check_gr(placa: str, motorista: str, dia: date, manifestos: list[str],
+             gr_placa: dict, gr_nome: dict, esl: dict | None) -> dict:
+    libs = list(gr_placa.get(placa, [])) + buscar_nome(gr_nome, motorista)
+    valor = sum(esl[m]["valor_nf"] for m in manifestos if m in esl) if esl else 0.0
+    if esl:
+        for m in manifestos:
+            e = esl.get(m)
+            if e and (e["protocolo_gr"] or e["validade_gr"]):
+                libs.append({"gr": "ESL (cadastro do motorista)",
+                             "codigo": str(e["protocolo_gr"]),
+                             "validade": e["validade_gr"], "status": "",
+                             "fonte": "ESL"})
+    # dedup
+    vistos, unicos = set(), []
+    for l in libs:
+        k = (l["gr"], l["codigo"], l["validade"])
+        if k not in vistos:
+            vistos.add(k)
+            unicos.append(l)
+    if not unicos:
+        return chk("falha", "sem liberação cadastrada",
+                   ["Motorista/placa não encontrado nas abas de GR nem no ESL."])
+    vigentes = [l for l in unicos if l["validade"] and l["validade"] >= dia.isoformat()
+                and not l.get("bloqueio")]
+    bloqueados = [l for l in unicos if l.get("bloqueio")]
+
+    def linha(l):
+        t = (f"{l['gr']}: {l['codigo'] or 's/ código'} · validade "
+             f"{br(l['validade']) or 'não informada'}")
+        if l["status"]:
+            t += f" · {l['status']}"
+        if l.get("limite") not in (None, 0.0, float("inf")):
+            t += f" · perfil até R$ {l['limite']:,.0f}".replace(",", ".")
+        if l.get("limite") == float("inf"):
+            t += " · perfil pleno"
+        if l.get("bloqueio"):
+            t += " · NÃO LIBERADO: " + ", ".join(l["bloqueio"])
+        return t + f" ({l['fonte']})"
+    det = [linha(l) for l in unicos]
+    sem_cod_esl = esl is not None and not any(l["fonte"] == "ESL" for l in unicos)
+    if sem_cod_esl:
+        det.append("Código de liberação e validade não constam no cadastro do "
+                   "motorista no ESL.")
+    if vigentes:
+        nomes = sorted({l["gr"].split(" ")[0] for l in vigentes})
+        limites = [l["limite"] for l in vigentes if l.get("limite") is not None]
+        if valor and limites and valor > max(limites):
+            return chk("falha", f"carga acima do limite do perfil Pamcary "
+                       f"(R$ {max(limites):,.0f})".replace(",", "."), det)
+        estado = "alerta" if sem_cod_esl else "ok"
+        return chk(estado, "liberado: " + ", ".join(nomes), det)
+    if bloqueados:
+        return chk("falha", "Pamcary sem cobertura/restrito", det)
+    vencidas = [l for l in unicos if l["validade"]]
+    if vencidas:
+        ult = max(l["validade"] for l in vencidas)
+        return chk("falha", f"liberação vencida em {br(ult)}", det)
+    return chk("alerta", "liberação sem validade informada", det)
+
+
+def check_sm(cafe: bool, manifestos: list[str], esl: dict | None) -> dict:
+    if not cafe:
+        return chk("sem_dado", "regra de SM definida só para o café")
+    if esl is None:
+        return chk("sem_dado", "valor da carga indisponível (ESL não conectado)")
+    valores = [esl[m]["valor_nf"] for m in manifestos if m in esl]
+    if not valores:
+        return chk("sem_dado", "manifesto sem valor no ESL")
+    total = sum(valores)
+    v = f"R$ {total:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    if total <= LIMITE_SM:
+        return chk("ok", f"não exige SM ({v})", valor=total)
+    return chk("alerta", f"exige SM · carga {v}",
+               ["Conferência da SM postada no grupo aguarda a integração com o "
+                "Conecto. Confirme no grupo INTEGRACAO - MANDALOG."], valor=total,
+               exige=True)
+
+
+def check_sac(nfs: list[dict], passado: bool) -> dict:
+    total = len(nfs)
+    semap = [n for n in nfs if n["classe"] == "semapont"]
+    apont = total - len(semap)
+    gm = sum(1 for n in nfs if n.get("gm_ok"))
+    det = [f"GreenMile: {gm} de {total} NF com baixa eletrônica"]
+    if semap:
+        det.append("Sem apontamento: " + ", ".join(n["nf"] for n in semap[:10]))
+        estado = "falha" if passado else "alerta"
+        return chk(estado, f"{apont} de {total} NF com desfecho lançado", det)
+    return chk("ok", f"{total} de {total} NF acompanhadas", det)
+
+
+def check_ocorrencia(nfs: list[dict], extra: dict, passado: bool) -> dict:
+    precisam, faltam = [], []
+    for n in nfs:
+        s = sem_acento(n.get("sac", ""))
+        nao_entregue = n["classe"] in ("reentregar", "devolucao") or "OCORR" in s
+        aberta_antiga = passado and n["classe"] in ("andamento", "semapont")
+        if not (nao_entregue or aberta_antiga):
+            continue
+        x = extra.get((n["operacao"], n["linha"]), {})
+        numero = x.get("numero", "")
+        motivo = n.get("sac") or x.get("status_nota") or ""
+        if x.get("motivo"):
+            motivo = f"{motivo} · {x['motivo']}" if motivo else x["motivo"]
+        item = {"nf": n["nf"], "cliente": n.get("cliente", ""),
+                "numero": numero, "motivo": motivo.strip() or "não informado"}
+        precisam.append(item)
+        if not numero or aberta_antiga and not n.get("sac"):
+            faltam.append(item)
+    if not precisam:
+        return chk("ok", "nenhuma NF exige ocorrência")
+    det = [f"NF {i['nf']}: {'nº ' + i['numero'] if i['numero'] else 'SEM NÚMERO'}"
+           f" · {i['motivo']}" for i in precisam]
+    if faltam:
+        return chk("falha", f"{len(faltam)} de {len(precisam)} NF sem ocorrência "
+                   "com número", det, itens=precisam)
+    return chk("ok", f"{len(precisam)} ocorrência(s) registrada(s)", det,
+               itens=precisam)
+
+
+# ---------------------------------------------------------------- montagem
+def extras_ocorrencia() -> dict:
+    """(operação, linha) -> número/motivo, lidos do CSV cru."""
+    out = {}
+    cache: dict[str, list] = {}
+    for op, arq in ARQUIVO_DA_OPERACAO.items():
+        if arq not in cache:
+            cache[arq] = ler_csv(RAW / f"{arq}.csv")
+        cols = OCORRENCIA_COL.get(arq, OCORRENCIA_COL["padrao"])
+        for i, l in enumerate(cache[arq], start=1):
+            if i == 1:
+                continue
+            out[(op, i)] = {k: cel(l, c) for k, c in cols.items()}
+    return out
+
+
+def situacao(nfs: list[dict], passado: bool) -> str:
+    abertas = [n for n in nfs if n["classe"] in ("andamento", "semapont")]
+    if abertas:
+        return "pendente" if passado else "em_rota"
+    return "finalizado" if any(n["classe"] == "entregue" for n in nfs) else "encerrado"
+
+
+def main() -> None:
+    hoje = datetime.now(BRT).date()
+    inicio = hoje - timedelta(days=JANELA_DIAS)
+    cafe = json.loads((DADOS / "operacao.json").read_text(encoding="utf-8"))
+    vpath = DADOS / "viagens.json"
+    viagens = json.loads(vpath.read_text(encoding="utf-8")).get("viagens", []) \
+        if vpath.exists() else []
+
+    gr_placa, gr_nome = carregar_gr()
+    print(f"  GR: {len(gr_placa)} placas e {len(gr_nome)} motoristas com liberação.")
+    esl = carregar_esl(hoje)
+    extra = extras_ocorrencia()
+
+    # ---- café: um veículo por (data, placa)
+    grupos: dict[tuple, list] = defaultdict(list)
+    for n in cafe.get("notas", []):
+        if n.get("tipo") != "ENTREGA" or not n.get("data"):
+            continue
+        if not (inicio.isoformat() <= n["data"] <= hoje.isoformat()):
+            continue
+        chave_veic = norm_placa(n.get("placa")) or f"PLANO {n.get('plano')}"
+        grupos[(n["data"], chave_veic)].append(n)
+
+    veiculos = []
+    for (dia_iso, placa), nfs in grupos.items():
+        dia = date.fromisoformat(dia_iso)
+        passado = dia < hoje
+        sit = situacao(nfs, passado)
+        # Dia anterior já resolvido não interessa à torre: só o que ficou aberto.
+        if passado and sit != "pendente":
+            continue
+        motorista = next((n["motorista"] for n in nfs if n.get("motorista")), "")
+        docs = check_documentos(nfs, esl)
+        manifestos = docs.get("manifestos", [])
+        cont = defaultdict(int)
+        for n in nfs:
+            cont[n["classe"]] += 1
+        veiculos.append({
+            "data": dia_iso, "operacao": nfs[0]["operacao"], "cliente": "3 Corações",
+            "placa": placa, "motorista": motorista or "não alocado",
+            "perfil": next((n["perfil"] for n in nfs if n.get("perfil")), ""),
+            "planos": sorted({n["plano"] for n in nfs if n.get("plano")}),
+            "manifestos": manifestos, "situacao": sit,
+            "nfs": len(nfs), "contagem": dict(cont),
+            "peso_kg": round(sum(n.get("peso_kg") or 0 for n in nfs), 1),
+            "checks": {
+                "documentos": docs,
+                "gr": check_gr(placa, motorista, dia, manifestos, gr_placa, gr_nome, esl),
+                "sm": check_sm(True, manifestos, esl),
+                "rota": chk("sem_dado", "aguardando integração com o Conecto"),
+                "sac": check_sac(nfs, passado),
+                "ocorrencia": check_ocorrencia(nfs, extra, passado),
+            },
+        })
+
+    # ---- Arcor e Supley: uma viagem por (data, placa)
+    vg: dict[tuple, list] = defaultdict(list)
+    for v in viagens:
+        if v.get("data") and inicio.isoformat() <= v["data"] <= hoje.isoformat():
+            vg[(v["data"], v.get("placa") or f"MANIF {v.get('manifesto')}",
+                v.get("cliente"))].append(v)
+    for (dia_iso, placa, cliente), vs in vg.items():
+        dia = date.fromisoformat(dia_iso)
+        passado = dia < hoje
+        abertas = [v for v in vs if v.get("classe") not in ("finalizado", "entregue")]
+        if passado and not abertas:
+            continue
+        motorista = next((v["motorista"] for v in vs if v.get("motorista")), "")
+        manifestos = sorted({str(v["manifesto"]) for v in vs if v.get("manifesto")})
+        sem_mft = [v for v in vs if not v.get("manifesto")]
+        if sem_mft:
+            docs = chk("falha", f"{len(sem_mft)} viagem sem manifesto")
+        elif esl is not None and any(m not in esl for m in manifestos):
+            docs = chk("alerta", "manifesto fora do ESL", manifestos=manifestos)
+        else:
+            docs = chk("ok", "manifesto " + ", ".join(manifestos), manifestos=manifestos)
+        veiculos.append({
+            "data": dia_iso, "operacao": cliente, "cliente": cliente,
+            "placa": placa, "motorista": motorista or "não alocado",
+            "perfil": next((v["veiculo"] for v in vs if v.get("veiculo")), ""),
+            "planos": [], "manifestos": manifestos,
+            "situacao": ("pendente" if passado else "em_rota") if abertas else "finalizado",
+            "nfs": len(vs), "contagem": {},
+            "trecho": f"{vs[0].get('origem', '')} → {vs[0].get('destino', '')}",
+            "checks": {
+                "documentos": docs,
+                "gr": check_gr(norm_placa(placa), motorista, dia, manifestos,
+                               gr_placa, gr_nome, esl),
+                "sm": chk("sem_dado", "conferência de SM aguarda integração"),
+                "rota": chk("sem_dado", "aguardando integração com o Conecto"),
+                "sac": chk("sem_dado", "acompanhamento por viagem, sem NF a NF"),
+                "ocorrencia": chk("sem_dado", "sem coluna de ocorrência na aba"),
+            },
+        })
+
+    ordem = {"falha": 0, "alerta": 1, "sem_dado": 2, "ok": 3}
+    for v in veiculos:
+        estados = [c["estado"] for c in v["checks"].values()]
+        v["pior"] = min(estados, key=lambda e: ordem[e])
+        v["falhas"] = estados.count("falha")
+    veiculos.sort(key=lambda v: (v["data"] != hoje.isoformat(), ordem[v["pior"]],
+                                 -v["falhas"], v["operacao"], v["motorista"]))
+
+    saida = {
+        "gerado_em": datetime.now(BRT).isoformat(timespec="seconds"),
+        "hoje": hoje.isoformat(),
+        "janela_dias": JANELA_DIAS,
+        "fontes": {
+            "planilha": True,
+            "greenmile": bool((cafe.get("greenmile") or {}).get("disponivel", True)),
+            "esl": esl is not None,
+            "gr_planilha": bool(gr_placa or gr_nome),
+            "conecto": False,
+        },
+        "limite_sm": LIMITE_SM,
+        "veiculos": veiculos,
+    }
+    SAIDA.write_text(json.dumps(saida, ensure_ascii=False, indent=1), encoding="utf-8")
+    tot = defaultdict(int)
+    for v in veiculos:
+        tot[v["situacao"]] += 1
+    print(f"  operacional: {len(veiculos)} veículos "
+          f"({', '.join(f'{k} {n}' for k, n in sorted(tot.items()))}).")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except FileNotFoundError as e:
+        # Sem operacao.json não há o que montar; não derruba o robô.
+        print(f"  aviso: torre operacional não gerada ({e}).")
+        sys.exit(0)
