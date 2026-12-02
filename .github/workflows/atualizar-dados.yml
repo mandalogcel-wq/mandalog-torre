@@ -95,6 +95,8 @@ jobs:
       - name: Gerar a torre operacional
         env:
           ESL_TOKEN: ${{ secrets.ESL_TOKEN }}
+          KRONA_EMPRESA: ${{ secrets.KRONA_EMPRESA }}
+          KRONA_SENHA:   ${{ secrets.KRONA_SENHA }}
         run: |
           python3 scripts/build_operacional.py || echo "aviso - torre operacional não gerada"
       # Um payload por cliente, e a prova de que não vazou nada entre eles.

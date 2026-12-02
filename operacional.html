@@ -117,7 +117,7 @@ tr.det td{background:#FAFBFC;padding:12px 16px 16px}
     <div class="legenda">
       <b>Regras.</b> CT-e/manifesto: coluna EMITIDO e nº de manifesto em toda NF (conferido no ESL quando conectado).
       GR: liberação vigente na data em Pamcary, GUEP ou Krona; Pamcary exige perfil com cobertura, sem restrição no embarcador e carga dentro do limite do perfil.
-      SM: café com carga acima de R$ 100 mil exige SM postada no grupo.
+      SM: café pela apólice Mandalog com carga acima de R$ 100 mil exige SM na Krona; veículo na GR da 3C (GUEP + Trafegus) não exige.
       SAC: toda NF com desfecho lançado (no dia é alerta; de dia anterior, falha).
       Ocorrência: toda NF não entregue precisa de número e motivo na planilha.
       Cinza = fonte ainda não integrada.
@@ -176,6 +176,15 @@ function filtrados(){
   });
 }
 
+function posTxt(v){
+  const p = v.posicao;
+  if(!p) return v.gr_3c ? '<div class="meta">GR 3C · Trafegus</div>' : '';
+  const velho = p.idade_h == null || p.idade_h > 12;
+  const quando = p.idade_h == null ? '' : p.idade_h < 1 ? 'agora' : `há ${Math.round(p.idade_h)} h`;
+  const mapa = p.lat != null ? ` · <a href="https://maps.google.com/?q=${p.lat},${p.lon}" target="_blank" rel="noopener" onclick="event.stopPropagation()">mapa</a>` : '';
+  return `<div class="meta" style="color:${velho ? 'var(--ink-3)' : 'var(--ok)'}">◉ Krona ${esc(quando)} · ${esc(p.endereco || 's/ endereço')}${mapa}</div>`;
+}
+
 function celula(c){
   return `<div class="c ${c.estado}"><i aria-hidden="true"></i><span>${esc(c.texto)}</span></div>`;
 }
@@ -211,7 +220,8 @@ function render(){
         <td><div class="mot">${esc(v.motorista)}${dia}</div>
           <div class="meta">${esc(v.placa)} · ${esc(v.perfil || '')}</div>
           <div class="meta">${esc(v.operacao)}${v.trecho ? ' · ' + esc(v.trecho) : ''}</div>
-          <div class="meta">${esc(prog)}${v.planos && v.planos.length ? ' · plano ' + esc(v.planos.join(', ')) : ''}</div></td>
+          <div class="meta">${esc(prog)}${v.planos && v.planos.length ? ' · plano ' + esc(v.planos.join(', ')) : ''}</div>
+          ${posTxt(v)}</td>
         ${CHECKS.map(([k]) => `<td>${celula(v.checks[k])}</td>`).join('')}</tr>`;
       if(aberto.has(id)){
         h += `<tr class="det"><td colspan="7"><div class="det-grid">${CHECKS.map(([k, rot]) => {
@@ -234,7 +244,7 @@ function render(){
 
 function montar(){
   const f = BASE.fontes || {};
-  const nomes = [['planilha','Planilha'],['greenmile','GreenMile'],['gr_planilha','GR (planilha + Pamcary)'],['esl','ESL'],['conecto','Grupos WhatsApp']];
+  const nomes = [['planilha','Planilha'],['greenmile','GreenMile'],['gr_planilha','GR (planilha + Pamcary)'],['esl','ESL'],['krona','Krona (posição)'],['conecto','Grupos WhatsApp']];
   document.getElementById('fontes').innerHTML = nomes.map(([k, n]) =>
     `<span class="fonte ${f[k] ? '' : 'off'}">${f[k] ? '●' : '○'} ${esc(n)}${f[k] ? '' : ' · sem integração'}</span>`).join('');
   const ops = [...new Set(BASE.veiculos.map(v => v.operacao))].sort();

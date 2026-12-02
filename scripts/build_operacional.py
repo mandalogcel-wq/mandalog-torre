@@ -19,7 +19,9 @@ um, seis checagens, cada uma com estado `ok`, `alerta`, `falha` ou `sem_dado`:
   2. gr           liberação vigente na data da viagem em ao menos uma GR:
                   Pamcary, GUEP ou Krona (abas GERENCIAMENTO DE RISCO e
                   PANCARI - GUEP) ou o protocolo do motorista no ESL.
-  3. sm           café: carga acima de R$ 100 mil exige SM. O valor vem do
+  3. sm           café pela apólice Mandalog: carga acima de R$ 100 mil exige
+                  SM na Krona. Veículo liberado e monitorado pela GR da 3C
+                  (GUEP + Trafegus) não exige SM da Mandalog. O valor vem do
                   ESL (valor das NFs do manifesto). A prova de SM postada no
                   grupo depende da integração com o Conecto — até lá, a
                   checagem diz quem precisa de SM, mas não confirma.
@@ -134,6 +136,10 @@ def cel(linha: list[str], i: int) -> str:
 
 
 # ------------------------------------------------------------- GR (planilha)
+GR3C_PLACAS: set[str] = set()
+GR3C_NOMES: set[str] = set()
+
+
 def carregar_gr() -> tuple[dict, dict]:
     """Liberações de GR por placa e por nome de motorista.
 
@@ -157,6 +163,12 @@ def carregar_gr() -> tuple[dict, dict]:
         placas = [norm_placa(cel(l, 6)), norm_placa(cel(l, 7))]
         guep = cel(l, 16)
         dg = datas_em(guep)
+        # Coluna "GUEP GR 3C" preenchida: o motorista roda na GR da 3 Corações
+        # (liberação GUEP, monitoramento Trafegus, apólice deles).
+        if guep and sem_acento(guep) not in ("-", "NAO", "N/A"):
+            GR3C_PLACAS.update(p for p in placas if p)
+            if nome:
+                GR3C_NOMES.add(nome)
         add(placas, nome, {"gr": "GUEP (3C)", "codigo": "" if dg else guep,
                            "validade": max(dg).isoformat() if dg else "",
                            "status": cel(l, 18), "fonte": "planilha · GR"})
@@ -183,6 +195,21 @@ def carregar_gr() -> tuple[dict, dict]:
             add(placas, nome, {"gr": "GUEP", "codigo": cel(l, 12) or cel(l, 10),
                                "validade": max(dg).isoformat() if dg else "",
                                "status": "", "fonte": "planilha · Pamcary/GUEP"})
+    # CHECK LIST KRONA: colunas GR 3C (8) e GR KRONA (9) dizem em qual GR o
+    # veículo roda; TECNOLOGIA (5) é o rastreador.
+    for l in ler_csv(GR_DIR / "checklist-krona.csv")[1:]:
+        placas = [norm_placa(p) for p in re.split(r"[\s/]+", cel(l, 2)) if p]
+        nome = norm_nome(cel(l, 0))
+        if cel(l, 8) and sem_acento(cel(l, 8)) not in ("-", "NAO"):
+            GR3C_PLACAS.update(placas)
+            if nome:
+                GR3C_NOMES.add(nome)
+        dk = datas_em(cel(l, 6))
+        if cel(l, 9) or dk:
+            add(placas, nome, {"gr": "Krona", "codigo": cel(l, 9),
+                               "validade": max(dk).isoformat() if dk else "",
+                               "status": cel(l, 7), "fonte": "planilha · check list Krona"})
+
     # Extrato Telerisco da Pamcary (aba com "TELERISCO" no nome). Lido por nome
     # de coluna: é colado inteiro a cada extrato novo. Sem placa: casa pelo nome.
     #
@@ -308,6 +335,47 @@ def carregar_esl(hoje: date) -> dict | None:
     return mft
 
 
+# --------------------------------------------------------------------- Krona
+def carregar_krona() -> dict | None:
+    """Última posição por placa (LastPositionAllVehicles). Reaproveita o
+    cliente SOAP do mesclar_krona.py. Sem credencial ou com a Krona fora,
+    devolve None — a torre segue sem posição."""
+    emp, sen = os.environ.get("KRONA_EMPRESA", ""), os.environ.get("KRONA_SENHA", "")
+    if not (emp and sen):
+        print("  aviso: KRONA_EMPRESA/KRONA_SENHA ausentes — sem posição Krona.")
+        return None
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import mesclar_krona as mk
+        pos = mk.posicoes_krona(emp, sen)
+    except Exception as e:  # noqa: BLE001
+        print(f"  aviso: Krona indisponível ({e.__class__.__name__}).")
+        return None
+    if pos is None:
+        return None
+    agora = datetime.now(BRT)
+    out = {}
+    for p in pos:
+        try:
+            quando = datetime.fromisoformat(p["data_posicao"])
+            if quando.tzinfo is None:
+                quando = quando.replace(tzinfo=BRT)
+            idade = round((agora - quando).total_seconds() / 3600, 1)
+        except (ValueError, TypeError):
+            idade = None
+        out[p["placa"]] = {"quando": p["data_posicao"], "idade_h": idade,
+                           "endereco": p["endereco"], "lat": p["lat"], "lon": p["lon"],
+                           "kmh": p["velocidade_kmh"], "ignicao": p["ignicao"]}
+    print(f"  Krona: {len(out)} placas com posição.")
+    return out
+
+
+def posicao(placa: str, krona: dict | None) -> dict | None:
+    if not krona:
+        return None
+    return krona.get(norm_placa(placa))
+
+
 # ----------------------------------------------------------------- checagens
 def check_documentos(nfs: list[dict], esl: dict | None, saiu: bool = True) -> dict:
     sem_cte = [n["nf"] for n in nfs if not n.get("emitido")]
@@ -405,22 +473,37 @@ def check_gr(placa: str, motorista: str, dia: date, manifestos: list[str],
     return chk("alerta", "liberação sem validade informada", det)
 
 
-def check_sm(cafe: bool, manifestos: list[str], esl: dict | None) -> dict:
+def gr_3c(placa: str, motorista: str) -> bool:
+    return norm_placa(placa) in GR3C_PLACAS or norm_nome(motorista) in GR3C_NOMES
+
+
+def check_sm(cafe: bool, manifestos: list[str], esl: dict | None,
+             placa: str = "", motorista: str = "", pos: dict | None = None) -> dict:
+    rastreio = []
+    if pos:
+        rastreio.append(f"Krona: última posição {pos['quando'][:16].replace('T', ' ')}"
+                        f" ({pos['idade_h']} h) · {pos['endereco'] or 's/ endereço'}")
     if not cafe:
-        return chk("sem_dado", "regra de SM definida só para o café")
+        return chk("sem_dado", "regra de SM definida só para o café", rastreio)
+    if gr_3c(placa, motorista):
+        return chk("ok", "GR 3C (GUEP) · monitoramento Trafegus",
+                   ["Liberado e monitorado pela GR da 3 Corações: não exige SM "
+                    "da Mandalog na Krona."] + rastreio)
     if esl is None:
-        return chk("sem_dado", "valor da carga indisponível (ESL não conectado)")
+        return chk("sem_dado", "valor da carga indisponível (ESL não conectado)", rastreio)
     valores = [esl[m]["valor_nf"] for m in manifestos if m in esl]
     if not valores:
-        return chk("sem_dado", "manifesto sem valor no ESL")
+        return chk("sem_dado", "valor da carga não consta no ESL", rastreio)
     total = sum(valores)
     v = f"R$ {total:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
     if total <= LIMITE_SM:
-        return chk("ok", f"não exige SM ({v})", valor=total)
-    return chk("alerta", f"exige SM · carga {v}",
-               ["Conferência da SM postada no grupo aguarda a integração com o "
-                "Conecto. Confirme no grupo INTEGRACAO - MANDALOG."], valor=total,
-               exige=True)
+        return chk("ok", f"não exige SM ({v})", rastreio, valor=total)
+    det = ["Conferência da SM postada no grupo aguarda a integração com o "
+           "Conecto. Confirme no grupo INTEGRACAO - MANDALOG."] + rastreio
+    if not pos:
+        return chk("falha", f"exige SM · carga {v} · sem posição na Krona", det,
+                   valor=total, exige=True)
+    return chk("alerta", f"exige SM · carga {v}", det, valor=total, exige=True)
 
 
 def check_sac(nfs: list[dict], passado: bool) -> dict:
@@ -509,6 +592,7 @@ def main() -> None:
     print(f"  GR: {len(gr_placa)} placas e {len(gr_nome)} motoristas com liberação.")
     esl = carregar_esl(hoje)
     extra = extras_ocorrencia()
+    krona = carregar_krona()
 
     # ---- café: um veículo por (data, placa)
     grupos: dict[tuple, list] = defaultdict(list)
@@ -542,10 +626,13 @@ def main() -> None:
             "manifestos": manifestos, "situacao": sit,
             "nfs": len(nfs), "contagem": dict(cont),
             "peso_kg": round(sum(n.get("peso_kg") or 0 for n in nfs), 1),
+            "gr_3c": gr_3c(placa, motorista),
+            "posicao": posicao(placa, krona),
             "checks": {
                 "documentos": docs,
                 "gr": check_gr(placa, motorista, dia, manifestos, gr_placa, gr_nome, esl),
-                "sm": check_sm(True, manifestos, esl),
+                "sm": check_sm(True, manifestos, esl, placa, motorista,
+                               posicao(placa, krona)),
                 "rota": chk("sem_dado", "aguardando integração com o Conecto"),
                 "sac": (chk("ok", "veículo ainda não saiu")
                         if sit == "programado" else check_sac(nfs, passado)),
@@ -580,6 +667,7 @@ def main() -> None:
             "situacao": ("pendente" if passado else "em_rota") if abertas else "finalizado",
             "nfs": len(vs), "contagem": {},
             "trecho": f"{vs[0].get('origem', '')} → {vs[0].get('destino', '')}",
+            "posicao": posicao(placa, krona),
             "checks": {
                 "documentos": docs,
                 "gr": check_gr(norm_placa(placa), motorista, dia, manifestos,
@@ -609,6 +697,7 @@ def main() -> None:
             "esl": esl is not None,
             "gr_planilha": bool(gr_placa or gr_nome),
             "conecto": False,
+            "krona": krona is not None,
         },
         "limite_sm": LIMITE_SM,
         "veiculos": veiculos,

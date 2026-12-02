@@ -68,6 +68,7 @@ ABAS_POR_GID = {
 ABAS_GR_POR_GID = {
     238865965: "gr/gerenciamento.csv",     # GERENCIAMENTO DE RISCO
     1198783016: "gr/pamcary-guep.csv",     # PANCARI - GUEP
+    1829970209: "gr/checklist-krona.csv",  # CHECK LIST KRONA (GR 3C x Krona)
 }
 # O extrato Telerisco da Pamcary é colado numa aba própria a cada atualização;
 # casa por nome contendo "TELERISCO" (aba nova não tem gid conhecido).
