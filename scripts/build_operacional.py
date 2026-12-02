@@ -599,6 +599,14 @@ def main() -> None:
         tot[v["situacao"]] += 1
     print(f"  operacional: {len(veiculos)} veículos "
           f"({', '.join(f'{k} {n}' for k, n in sorted(tot.items()))}).")
+    # Só contagens no log: o repositório é público e o log também — nada de
+    # placa, motorista ou manifesto aqui.
+    for k in ("documentos", "gr", "sm", "rota", "sac", "ocorrencia"):
+        c = defaultdict(int)
+        for v in veiculos:
+            c[v["checks"][k]["estado"]] += 1
+        print(f"    {k:<11} " + " · ".join(f"{e} {c[e]}" for e in
+              ("ok", "alerta", "falha", "sem_dado") if c[e]))
 
 
 if __name__ == "__main__":
