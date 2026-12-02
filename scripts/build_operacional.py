@@ -607,6 +607,18 @@ def main() -> None:
             c[v["checks"][k]["estado"]] += 1
         print(f"    {k:<11} " + " · ".join(f"{e} {c[e]}" for e in
               ("ok", "alerta", "falha", "sem_dado") if c[e]))
+        # Motivo, sem número nem nome: "2 de 9 NF sem documento" vira
+        # "# de # NF sem documento". Serve para auditar a regra pelo log.
+        motivos = defaultdict(int)
+        for v in veiculos:
+            c_ = v["checks"][k]
+            if c_["estado"] != "ok":
+                t = re.sub(r"R\$ [\d.,]+", "R$ #", c_["texto"])
+                t = re.sub(r"\d[\d.,/]*", "#", t)
+                t = re.sub(r"(manifesto|liberado:) .*", r"\1 …", t)
+                motivos[t] += 1
+        for t, n in sorted(motivos.items(), key=lambda x: -x[1])[:4]:
+            print(f"        {n:>3}× {t}")
 
 
 if __name__ == "__main__":
