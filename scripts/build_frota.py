@@ -168,8 +168,17 @@ def main() -> None:
         ociosos = [d.isoformat() for d in dias_uteis if d.isoformat() not in reg["dias"]]
         ultimo = max(reg["dias"]) if reg["dias"] else ""
         vh = veic_hoje.get(p)
+        # Quebra por dia: a tela recalcula utilização e resultado para qualquer
+        # período dentro da janela (filtro de datas), sem novo processamento.
+        por_dia = defaultdict(lambda: [0.0, 0.0, 0.0, 0.0, 0.0, 0])
+        for m in ms30:
+            d = por_dia[m["dia"]]
+            d[0] += m["receita"]; d[1] += m["custo_viagem"]; d[2] += m["pedagio"]
+            d[3] += m["km"]; d[4] += m["diesel_esl"] + m["custo_frota"]; d[5] += 1
         frota.append({
             "placa": p,
+            "por_dia": {k: [round(x, 2) for x in v] for k, v in sorted(por_dia.items())},
+            "motorista_mes": motorista_mes, "diesel_mes": diesel_mes,
             "tipo": reg["tipo"] or (vh or {}).get("perfil", ""),
             "dono": {"aggregate": "Agregado", "company": "Frota própria", "own": "Frota própria", "independent": "Terceiro"}.get(reg["dono"], reg["dono"] or ""),
             "vinculo_motorista": cf.get("vinculo", ""),

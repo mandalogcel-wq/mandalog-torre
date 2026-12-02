@@ -790,7 +790,10 @@ def check_gr(placa: str, motorista: str, dia: date, manifestos: list[str],
             return chk("falha", f"carga acima do limite do perfil Pamcary "
                        f"(R$ {max(limites):,.0f})".replace(",", "."), det)
         estado = "alerta" if sem_cod_esl else "ok"
-        return chk(estado, "liberado: " + ", ".join(nomes), det)
+        # Validade da liberação que vence por último: é a que mantém o
+        # motorista apto. Alimenta o alerta de "GR vencendo em 7 dias".
+        vence = max(l["validade"] for l in vigentes)
+        return chk(estado, "liberado: " + ", ".join(nomes), det, vence=vence)
     if bloqueados:
         return chk("falha", "Pamcary sem cobertura/restrito", det)
     vencidas = [l for l in unicos if l["validade"]]
