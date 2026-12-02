@@ -415,12 +415,13 @@ def carregar_conecto() -> dict | None:
     if linhas is None:
         print("  aviso: API da torre ainda não expõe a tabela torre_conecto.")
         return None
-    out = {"sm": defaultdict(list), "rota": defaultdict(list), "fresco": False}
+    out = {"sm": defaultdict(list), "rota": defaultdict(list),
+           "grupo": defaultdict(list), "fresco": False}
     ultimo = ""
     for l in linhas:
         placa = norm_placa(l.get("placa") or "")
         tipo = (l.get("tipo") or "").lower()
-        if placa and tipo in ("sm", "rota"):
+        if placa and tipo in ("sm", "rota", "grupo"):
             out[tipo][placa].append(l)
         ultimo = max(ultimo, str(l.get("atualizado_em") or ""))
     if ultimo:
@@ -447,6 +448,10 @@ def do_dia(linhas: list, dia: date, antes: int = 1) -> list:
 def check_rota(placa: str, dia: date, conecto: dict | None) -> dict:
     if conecto is None:
         return chk("sem_dado", "aguardando integração com o Conecto")
+    # A rotina lê mensagens desde ontem: dia anterior a isso não tem como ter
+    # rota gravada, e acusar falha ali seria falso.
+    if dia < datetime.now(BRT).date() - timedelta(days=1):
+        return chk("sem_dado", "fora da janela de leitura dos grupos (desde ontem)")
     achados = sorted(do_dia(conecto["rota"].get(norm_placa(placa), []), dia),
                      key=lambda l: str(l.get("mensagem_em")))
     if achados:
@@ -458,8 +463,25 @@ def check_rota(placa: str, dia: date, conecto: dict | None) -> dict:
     if not conecto["fresco"]:
         return chk("sem_dado", "leitura dos grupos parada",
                    [f"Última gravação da rotina: {conecto.get('ultimo') or '—'}"])
+    grupos = conecto["grupo"].get(norm_placa(placa), [])
+    if not grupos:
+        # Só vale depois que a rotina passou a cadastrar grupos; antes disso
+        # toda placa pareceria sem grupo.
+        if not any(conecto["grupo"].values()):
+            return chk("sem_dado", "cadastro de grupos ainda não lido")
+        return chk("alerta", "grupo do motorista não encontrado",
+                   ["Nenhum grupo no Conecto com esta placa no nome (ativo nos "
+                    "últimos 7 dias). Confira o nome do grupo."])
+    nomes = sorted({g.get("grupo") for g in grupos if g.get("grupo")})
     return chk("falha", "sem rota no grupo do motorista",
-               ["Nenhuma mensagem de rota encontrada no grupo da placa."])
+               ["Nenhuma mensagem de rota em: " + "; ".join(nomes)])
+
+
+def rota_programado(c: dict, sit: str) -> dict:
+    """Veículo que ainda não saiu: falta de rota é alerta (dá tempo), não falha."""
+    if sit == "programado" and c["estado"] == "falha":
+        return chk("alerta", "rota ainda não enviada · veículo não saiu", c.get("detalhe"))
+    return c
 
 
 def sm_no_grupo(placa: str, dia: date, conecto: dict | None) -> list:
@@ -759,9 +781,7 @@ def main() -> None:
                 "sm": check_sm(True, manifestos, esl, placa, motorista,
                                posicao(placa, krona), sm_no_grupo(placa, dia, conecto),
                                conecto_ok),
-                "rota": (chk("ok", "veículo ainda não saiu · rota é conferida até a saída")
-                         if sit == "programado" and not check_rota(placa, dia, conecto)["estado"] == "ok"
-                         else check_rota(placa, dia, conecto)),
+                "rota": rota_programado(check_rota(placa, dia, conecto), sit),
                 "sac": (chk("ok", "veículo ainda não saiu")
                         if sit == "programado" else check_sac(nfs, passado)),
                 "ocorrencia": check_ocorrencia(nfs, extra, passado),
