@@ -95,7 +95,8 @@ jobs:
       - name: Gerar a torre operacional
         env:
           ESL_TOKEN: ${{ secrets.ESL_TOKEN }}
-        run: python3 scripts/build_operacional.py || echo "aviso: torre operacional não gerada"
+        run: |
+          python3 scripts/build_operacional.py || echo "aviso - torre operacional não gerada"
       # Um payload por cliente, e a prova de que não vazou nada entre eles.
       # O script confere o arquivo pronto e derruba esta execução se encontrar
       # dado de um cliente no payload de outro — antes de cifrar e publicar.
