@@ -219,6 +219,16 @@ def carregar_gr() -> tuple[dict, dict]:
     # carregar pela nossa apólice. O limite do perfil também conta: carga acima
     # dele não está coberta.
     tele = ler_csv(GR_DIR / "telerisco.csv")
+    # O extrato é um .TXT com campos separados por "|". Colado direto no
+    # Sheets, cai inteiro na coluna A; separado em colunas, vem pronto. Aceita
+    # os dois, e acha o cabeçalho pela linha que tem NOME e PERFIL.
+    tele = [([c for c in l[0].split("|")] if len(l) == 1 or
+             (l and "|" in l[0] and not any(x.strip() for x in l[1:]))
+             else l) for l in tele]
+    inicio_cab = next((i for i, l in enumerate(tele)
+                       if {"NOME", "PERFIL"} <= {sem_acento(c) for c in l}), None)
+    tele = tele[inicio_cab:] if inicio_cab is not None else []
+    n_tele = 0
     if tele:
         cab = [sem_acento(c) for c in tele[0]]
         ix = {k: cab.index(k) for k in ("NOME", "PERFIL", "DATA VIGENCIA",
@@ -242,10 +252,13 @@ def carregar_gr() -> tuple[dict, dict]:
             if "RESTRITO" in sem_acento(g("OBSERVACAO")):
                 bloqueio.append("restrito no embarcador")
             dv = datas_em(g("DATA VIGENCIA"))
+            n_tele += 1
             add([], nome, {"gr": "Pamcary", "codigo": g("PROTOCOLO"),
                            "validade": max(dv).isoformat() if dv else "",
                            "status": g("STATUS").title(), "fonte": "extrato Telerisco",
                            "limite": limite, "bloqueio": bloqueio})
+    print(f"  Telerisco (Pamcary): {n_tele} motoristas no extrato."
+          if n_tele else "  aviso: extrato Telerisco vazio ou sem cabeçalho NOME/PERFIL.")
     return por_placa, por_nome
 
 
