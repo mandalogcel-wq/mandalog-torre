@@ -48,25 +48,27 @@ def bloco(titulo: str, itens: list[str]) -> list[str]:
 
 def montar(op: dict, agora: datetime, slot_hora: int) -> tuple[str, int]:
     hoje = agora.date()
-    V = [v for v in op.get("veiculos", [])]
+    # Só veículo de verdade: plano sem placa ("PLANO 6103…") ainda não tem
+    # veículo alocado e não é pendência de GR, SM ou documento.
+    V = [v for v in op.get("veiculos", []) if not str(v["placa"]).startswith(("PLANO", "MANIF"))]
     rota = [v for v in V if v["situacao"] == "em_rota"]
     prog = [v for v in V if v["situacao"] == "programado"]
     pend = [v for v in V if v["situacao"] == "pendente"]
-    ativos = rota + pend   # já saíram
+    hoje_v = rota + prog   # o resumo cobra o dia; dia anterior só em ocorrência
 
-    sem_doc = [linha(v, "documentos") for v in ativos if v["checks"]["documentos"]["estado"] == "falha"]
+    sem_doc = [linha(v, "documentos") for v in rota if v["checks"]["documentos"]["estado"] == "falha"]
     doc_prog = [linha(v, "documentos") for v in prog if v["checks"]["documentos"]["estado"] in ("falha", "alerta")]
-    sm = [linha(v, "sm") for v in V if v["checks"]["sm"]["estado"] in ("falha", "alerta")]
-    gr = [linha(v, "gr") for v in V if v["checks"]["gr"]["estado"] == "falha"]
+    sm = [linha(v, "sm") for v in hoje_v if v["checks"]["sm"]["estado"] in ("falha", "alerta")]
+    gr = [linha(v, "gr") for v in hoje_v if v["checks"]["gr"]["estado"] == "falha"]
     lim = (hoje + timedelta(days=7)).isoformat()
     gr_vence = []
     vistos = set()
-    for v in V:
+    for v in hoje_v:
         ve = v["checks"]["gr"].get("vence")
         if ve and ve <= lim and v["placa"] not in vistos:
             vistos.add(v["placa"])
             gr_vence.append(f"• {v['placa']} · {(v['motorista'] or '—').title()} — vence {bo.br(ve)}")
-    oco = [linha(v, "ocorrencia") for v in V if v["checks"]["ocorrencia"]["estado"] == "falha"]
+    oco = [linha(v, "ocorrencia") for v in rota + pend if v["checks"]["ocorrencia"]["estado"] == "falha"]
 
     frota_txt = []
     F = op.get("frota") or {}
