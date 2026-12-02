@@ -412,7 +412,10 @@ def carregar_fretes_esl(hoje: date) -> dict | None:
              "cte_em": str(r.get("fit_fhe_cte_issued_at") or "")[:16],
              "mft": str(r.get("fit_fte_l_y_mft_sequence_code") or ""),
              "placa_mft": norm_placa(r.get("fit_fte_l_y_mft_vie_license_plate") or ""),
-             "valor": num(r.get("invoices_value")), "tipo": str(r.get("type") or "")}
+             "valor": num(r.get("invoices_value")), "tipo": str(r.get("type") or ""),
+             # Destinatário Mandalog = CT-e de transferência para a nossa filial
+             # (regra do Marcus, 02/12/2026). Não é o frete de distribuição.
+             "transferencia": "MANDALOG" in sem_acento(r.get("fit_rpt_name") or "")}
         for nf in f["nfs"]:
             por_nf[nf].append(f)
         if f["mft"]:
@@ -439,10 +442,13 @@ def frete_da_viagem(fretes: dict | None, nf: str, dia: date) -> dict | None:
     # entrega, vale o frete mais específico: o da data mais recente e, nela, o
     # com menos NFs. Sem isso, quatro Fiorinos herdaram R$ 501 mil cada
     # (02/12/2026) e acusaram falta de SM.
+    # Frete de transferência (destinatário Mandalog) nunca vale para a entrega.
+    cands = [f for f in cands if not f["transferencia"]]
+    if not cands:
+        return None
     ultimo = max(f["dia"] for f in cands)
     do_dia = [f for f in cands if f["dia"] == ultimo]
-    normais = [f for f in do_dia if "transf" not in f["tipo"].lower()] or do_dia
-    return min(normais, key=lambda f: (len(f["nfs"]) or 9999, -(f["id"] or 0)))
+    return min(do_dia, key=lambda f: (len(f["nfs"]) or 9999, -(f["id"] or 0)))
 
 
 def valor_carga(fretes_viagem: list[dict], nfs_veiculo: set | None = None) -> float:
@@ -584,6 +590,14 @@ def check_rota(placa: str, dia: date, conecto: dict | None) -> dict:
                ["Nenhuma mensagem de rota em: " + "; ".join(nomes)])
 
 
+def sm_programado(c: dict, sit: str) -> dict:
+    """Veículo que ainda não saiu: SM faltando é alerta (dá tempo de abrir)."""
+    if sit == "programado" and c["estado"] == "falha" and "cobertura" not in c["texto"]:
+        return dict(c, estado="alerta", texto=c["texto"].replace("sem SM no grupo",
+                    "abrir SM antes da saída"))
+    return c
+
+
 def rota_programado(c: dict, sit: str) -> dict:
     """Veículo que ainda não saiu: falta de rota é alerta (dá tempo), não falha."""
     if sit == "programado" and c["estado"] == "falha":
@@ -628,7 +642,8 @@ def check_documentos(nfs: list[dict], esl: dict | None, saiu: bool = True,
                 mfts.add(n["manifesto"])
         manifestos = sorted(mfts)
         if sem_frete:
-            det.append(f"{len(sem_frete)} NF sem frete no ESL: {', '.join(sem_frete[:8])}")
+            det.append(f"{len(sem_frete)} NF sem frete de distribuição no ESL "
+                       f"(só transferência ou nenhum): {', '.join(sem_frete[:8])}")
         if sem_cte:
             det.append(f"{len(sem_cte)} NF com frete sem CT-e no ESL: {', '.join(sem_cte[:8])}")
         if sem_mft:
@@ -931,9 +946,10 @@ def main() -> None:
                 "documentos": docs,
                 "gr": check_gr(placa, motorista, dia, manifestos, gr_placa, gr_nome,
                                esl, valor),
-                "sm": check_sm(True, manifestos, esl, placa, motorista,
-                               posicao(placa, krona), sm_no_grupo(placa, dia, conecto),
-                               conecto_ok, valor),
+                "sm": sm_programado(check_sm(True, manifestos, esl, placa, motorista,
+                                             posicao(placa, krona),
+                                             sm_no_grupo(placa, dia, conecto),
+                                             conecto_ok, valor), sit),
                 "rota": rota_programado(check_rota(placa, dia, conecto), sit),
                 "sac": (chk("ok", "veículo ainda não saiu")
                         if sit == "programado" else check_sac(nfs, passado)),
