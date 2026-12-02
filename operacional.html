@@ -84,6 +84,18 @@ tr.det td{background:#FAFBFC;padding:12px 16px 16px}
 .pin{width:16px;height:16px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.35)}
 .pin.velho{opacity:.45}
 .pop b{font-size:13px} .pop .c{font-size:12px;margin-top:3px}
+.frota-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:12px}
+.uso{display:flex;align-items:center;gap:8px;min-width:150px}
+.uso .barra-u{flex:1;height:8px;background:#E6E9EE;border-radius:4px;overflow:hidden}
+.uso .barra-u i{display:block;height:100%}
+.uso b{font:600 12px "IBM Plex Mono",monospace;width:38px;text-align:right}
+.cal{display:flex;gap:2px;flex-wrap:wrap;margin-top:6px}
+.cal span{width:13px;height:13px;border-radius:2px;background:#E6E9EE}
+.cal span.u{background:var(--ok)} .cal span.o{background:#F2C6C9}
+.num{font:500 12.5px "IBM Plex Mono",monospace;text-align:right;white-space:nowrap}
+.neg{color:var(--falha)} .pos{color:var(--ok)}
+.prog-sim{color:var(--ok);font-weight:600} .prog-nao{color:var(--falha);font-weight:600}
+.aviso-frota{background:var(--alerta-bg);color:var(--alerta);padding:8px 12px;border-radius:6px;font-size:13px;margin-bottom:10px}
 </style>
 </head>
 <body>
@@ -118,7 +130,22 @@ tr.det td{background:#FAFBFC;padding:12px 16px 16px}
       <div class="vista" id="vista">
         <button data-v="lista" class="on">Lista</button>
         <button data-v="mapa">Mapa</button>
+        <button data-v="frota">Frota dedicada</button>
       </div>
+    </div>
+    <div id="vfrota" hidden>
+      <div id="frota-aviso"></div>
+      <div class="frota-kpis" id="frota-kpis"></div>
+      <div class="tabela"><table>
+        <thead><tr>
+          <th style="width:210px">Placa · motorista</th><th>Utilização (30 d)</th><th>Hoje / amanhã</th>
+          <th style="text-align:right">Faturamento</th><th style="text-align:right">Custo viagem</th>
+          <th style="text-align:right">Diesel + motorista</th><th style="text-align:right">Resultado</th>
+          <th style="text-align:right">Margem</th><th style="text-align:right">KM</th>
+        </tr></thead>
+        <tbody id="frota-linhas"></tbody>
+      </table></div>
+      <p class="mapinfo" id="frota-rodape"></p>
     </div>
     <div id="vmapa" hidden><div id="mapa"></div><p class="mapinfo" id="mapinfo"></p></div>
     <div class="tabela" id="vlista"><table>
@@ -259,10 +286,67 @@ function render(){
   document.querySelectorAll('#abas button').forEach(b => b.classList.toggle('on', b.dataset.s === aba));
   document.getElementById('vlista').hidden = vista !== 'lista';
   document.getElementById('vmapa').hidden = vista !== 'mapa';
+  document.getElementById('vfrota').hidden = vista !== 'frota';
+  for(const id of ['resumo']) document.getElementById(id).hidden = vista === 'frota';
+  document.getElementById('abas').style.display = vista === 'frota' ? 'none' : '';
+  if(vista === 'frota') desenharFrota();
   document.querySelectorAll('#vista button').forEach(b => b.classList.toggle('on', b.dataset.v === vista));
   if(vista === 'mapa') desenharMapa(lista);
   document.getElementById('rodape').textContent =
     `${lista.length} veículos · janela: hoje e ${BASE.janela_dias} dias anteriores (só os ainda abertos) · dados gerados em ${new Date(BASE.gerado_em).toLocaleString('pt-BR')}`;
+}
+
+/* ---------- frota dedicada: utilização e resultado por placa ---------- */
+const brl = v => v == null ? '—' : v.toLocaleString('pt-BR', {style:'currency', currency:'BRL', maximumFractionDigits:0});
+const pct = v => v == null ? '—' : Math.round(v * 100) + '%';
+function corUso(u){ return u == null ? '#C3C9D3' : u >= .8 ? 'var(--ok)' : u >= .6 ? '#E39A1C' : 'var(--falha)'; }
+let frotaAberta = new Set();
+function desenharFrota(){
+  const F = BASE.frota;
+  const tb = document.getElementById('frota-linhas');
+  if(!F){ tb.innerHTML = '<tr><td colspan="9" class="vazio">Dados da frota ainda não gerados.</td></tr>'; return; }
+  const q = document.getElementById('busca').value.trim().toUpperCase();
+  const lista = F.veiculos.filter(f => !q || (f.placa + ' ' + f.motorista).toUpperCase().includes(q));
+  const tot = k => F.veiculos.reduce((a, f) => a + (f[k] || 0), 0);
+  const usoMed = F.veiculos.length ? F.veiculos.reduce((a, f) => a + (f.utilizacao || 0), 0) / F.veiculos.length : 0;
+  const semHoje = F.veiculos.filter(f => !f.hoje.length);
+  const ociososTot = F.veiculos.reduce((a, f) => a + f.ociosos.length, 0);
+  document.getElementById('frota-aviso').innerHTML = F.custos_fixos_informados ? '' :
+    '<div class="aviso-frota">Custos de diesel e motorista (CLT/PX) ainda não informados: o resultado considera só o custo de viagem do manifesto.</div>';
+  const k = [[F.veiculos.length, 'Veículos monitorados', ''], [pct(usoMed), 'Utilização média (30 d)', usoMed < .8 ? 'alerta' : ''],
+             [semHoje.length, 'Sem programação hoje', semHoje.length ? 'falha' : ''], [ociososTot, 'Dias úteis ociosos (soma)', ociososTot ? 'alerta' : ''],
+             [brl(tot('receita')), 'Faturamento 30 d', ''], [brl(tot('resultado')), 'Resultado 30 d', tot('resultado') < 0 ? 'falha' : '']];
+  document.getElementById('frota-kpis').innerHTML = k.map(([n, r, c]) => `<div class="card"><b class="${c}">${n}</b><span>${esc(r)}</span></div>`).join('');
+  tb.innerHTML = lista.map(f => {
+    const prog = f.hoje.length ? `<span class="prog-sim">Hoje: ${esc(f.hoje.join(', '))}</span>` : '<span class="prog-nao">Hoje: sem programação</span>';
+    const am = f.amanha.length ? `Amanhã: ${esc(f.amanha.join(', '))}` : 'Amanhã: —';
+    const fixo = (f.diesel_esl || 0) + (f.custo_fixo || 0);
+    let h = `<tr class="v" data-p="${esc(f.placa)}">
+      <td><div class="mot">${esc(f.placa)}</div><div class="meta">${esc(f.motorista || '—')}</div>
+        <div class="meta">${esc([f.tipo, f.dono, f.vinculo_motorista].filter(Boolean).join(' · '))}</div>
+        <div class="meta">${esc(f.clientes.join(', '))}</div></td>
+      <td><div class="uso"><div class="barra-u"><i style="width:${Math.round((f.utilizacao||0)*100)}%;background:${corUso(f.utilizacao)}"></i></div><b>${pct(f.utilizacao)}</b></div>
+        <div class="meta">${f.dias_usados}/${f.dias_uteis} dias úteis · último ${esc(brDate(f.ultimo_uso)) || '—'}</div></td>
+      <td>${prog}<div class="meta">${am}</div></td>
+      <td class="num">${brl(f.receita)}<div class="meta">${f.manifestos_30d} manif.</div></td>
+      <td class="num">${brl(f.custo_viagem)}${f.pedagio ? `<div class="meta">pedágio ${brl(f.pedagio)}</div>` : ''}</td>
+      <td class="num">${f.custo_fixo_informado || f.diesel_esl ? brl(fixo) : '<span class="meta">não informado</span>'}</td>
+      <td class="num ${f.resultado < 0 ? 'neg' : 'pos'}">${brl(f.resultado)}</td>
+      <td class="num ${f.margem != null && f.margem < 0 ? 'neg' : ''}">${pct(f.margem)}</td>
+      <td class="num">${f.km_30d ? f.km_30d.toLocaleString('pt-BR') : '—'}${f.km_30d && f.receita ? `<div class="meta">${brl(f.receita / f.km_30d)}/km</div>` : ''}</td></tr>`;
+    if(frotaAberta.has(f.placa)){
+      const usados = new Set(f.usados);
+      h += `<tr class="det"><td colspan="9"><b>Dias úteis da janela</b> (verde = utilizado, rosa = ocioso)
+        <div class="cal">${F.dias_uteis.map(d => `<span class="${usados.has(d) ? 'u' : 'o'}" title="${brDate(d)}"></span>`).join('')}</div>
+        <p class="meta" style="margin:8px 0 0">Ociosos: ${esc(f.ociosos.map(brDate).join(', ') || 'nenhum')}</p></td></tr>`;
+    }
+    return h;
+  }).join('') || '<tr><td colspan="9" class="vazio">Nenhum veículo.</td></tr>';
+  tb.querySelectorAll('tr.v').forEach(tr => tr.onclick = () => {
+    const p = tr.dataset.p; frotaAberta.has(p) ? frotaAberta.delete(p) : frotaAberta.add(p); desenharFrota();
+  });
+  document.getElementById('frota-rodape').textContent =
+    `Janela ${brDate(F.inicio)} a ${brDate(F.fim)} · ${F.dias_uteis.length} dias úteis (seg–sáb) · utilização = dias com manifesto no ESL ou carga na planilha ÷ dias úteis · faturamento e custo de viagem do manifesto (ESL)`;
 }
 
 /* ---------- mapa: um pino por veículo, cor do pior farol ---------- */

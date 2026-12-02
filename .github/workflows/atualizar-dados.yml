@@ -103,6 +103,16 @@ jobs:
           N8N_WEBHOOK_TOKEN: ${{ secrets.N8N_WEBHOOK_TOKEN }}
         run: |
           python3 scripts/build_operacional.py || echo "aviso - torre operacional não gerada"
+
+      # Frota dedicada (aba própria da torre operacional): utilização,
+      # faturamento, custo e resultado dos últimos 30 dias por placa. Custos
+      # de motorista e diesel vêm do secret FROTA_CUSTOS (JSON por placa).
+      - name: Gerar a frota dedicada
+        env:
+          ESL_TOKEN: ${{ secrets.ESL_TOKEN }}
+          FROTA_CUSTOS: ${{ secrets.FROTA_CUSTOS }}
+        run: |
+          python3 scripts/build_frota.py || echo "aviso - frota não gerada"
       # Um payload por cliente, e a prova de que não vazou nada entre eles.
       # O script confere o arquivo pronto e derruba esta execução se encontrar
       # dado de um cliente no payload de outro — antes de cifrar e publicar.
