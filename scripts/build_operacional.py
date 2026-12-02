@@ -74,10 +74,13 @@ ARQUIVO_DA_OPERACAO = {
 #   numero: onde a operação lança o número da ocorrência
 #   motivo: texto complementar ao STATUS SAC
 OCORRENCIA_COL = {
-    # SJC, Guarulhos e Itapeva: PROTOCOLO (24) e RETORNO/DIVERGÊNCIA (25)
-    "padrao": {"numero": 24, "motivo": 25, "status_nota": 22},
-    # Sumaré: OCORRÊNCIA (18), SENHA REENTREGA (22), COMPLEMENTO (9)
-    "cafe-sumare": {"numero": 18, "motivo": 9, "senha": 22},
+    # SJC, Guarulhos e Itapeva: a ocorrência é lançada em RETORNO/DIVERGÊNCIA
+    # (coluna Z, índice 25), no formato "NFD 75548 - 05206094" — confirmado
+    # pelo Marcus em 02/12/2026. PROTOCOLO (24) fica só como reserva.
+    "padrao": {"numero": 25, "numero_reserva": 24, "status_nota": 22},
+    # Sumaré: OCORRÊNCIA (18); reserva SENHA REENTREGA (22). COMPLEMENTO (9)
+    # costuma trazer o texto ("reentrega 04526982").
+    "cafe-sumare": {"numero": 18, "numero_reserva": 22, "motivo": 9},
 }
 
 DATA_RE = re.compile(r"(\d{1,2})/(\d{1,2})/(\d{2,4})")
@@ -541,7 +544,7 @@ def check_ocorrencia(nfs: list[dict], extra: dict, passado: bool) -> dict:
         if not (nao_entregue or aberta_antiga):
             continue
         x = extra.get((n["operacao"], n["linha"]), {})
-        numero = x.get("numero", "")
+        numero = x.get("numero", "") or x.get("numero_reserva", "")
         motivo = n.get("sac") or x.get("status_nota") or ""
         if x.get("motivo"):
             motivo = f"{motivo} · {x['motivo']}" if motivo else x["motivo"]
