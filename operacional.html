@@ -120,8 +120,8 @@ html[data-tema="claro"]{
   --ink:#16233F; --ink-2:#4E5A70; --ink-3:#7D889B; --ink-forte:#16233F;
   --ok:#17834F; --ok-bg:#E3F3EA; --alerta:#B26A00; --alerta-bg:#FFF2DC;
   --falha:#C92A35; --falha-bg:#FCE6E7; --sd:#6B7484; --sd-bg:#ECEFF3;
-  --fundo-det:#F6F8FB; --pop:#FFFFFF; --foto-opac:.09;
-  --veu-topo:rgba(238,241,245,.40); --veu-base:rgba(238,241,245,.94);
+  --fundo-det:#F6F8FB; --pop:#FFFFFF; --foto-opac:.22;
+  --veu-topo:rgba(238,241,245,.10); --veu-base:rgba(238,241,245,.80);
   --mapa-filtro:none; color-scheme:light;
 }
 body{background:var(--paper);color:var(--ink)}
@@ -147,7 +147,7 @@ h1{letter-spacing:.02em;font-size:clamp(26px,3vw,36px)}
 @keyframes pulso{0%{box-shadow:0 0 0 0 rgba(47,193,132,.6)}70%{box-shadow:0 0 0 9px rgba(47,193,132,0)}100%{box-shadow:0 0 0 0 rgba(47,193,132,0)}}
 @media (prefers-reduced-motion:reduce){.aovivo i{animation:none}}
 .fontes{margin-top:10px}
-.fonte{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08);color:var(--ink-2)}
+.fonte{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);color:#C9D3E3}
 .fonte.off{background:rgba(238,118,35,.12);border-color:rgba(238,118,35,.35);color:#F7B27E}
 .card,.tabela,.abas,.vista,select,input[type=search],.porta{background:var(--surface);border-color:var(--rule);color:var(--ink);backdrop-filter:blur(4px)}
 .card{border-radius:10px;padding:12px 14px;transition:transform .15s,border-color .15s}
@@ -169,6 +169,8 @@ tr.det td{background:var(--fundo-det)}
 .alerta i{background:var(--alerta);box-shadow:0 0 6px rgba(242,169,59,.6)}
 .falha i{background:var(--falha);box-shadow:0 0 6px rgba(255,90,100,.7)}
 .sem_dado i{background:var(--sd)}
+.venc{font:11.5px "IBM Plex Mono",monospace;color:var(--ink-3);margin-top:2px}
+.venc .v-ok{color:var(--ink-2)} .venc .v-prox{color:var(--alerta);font-weight:600} .venc .v-venc{color:var(--falha);font-weight:600}
 .tema{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);color:#fff;border-radius:16px;
   padding:3px 10px;font:600 11px "IBM Plex Mono",monospace;cursor:pointer;margin-top:4px}
 .tema:hover{border-color:var(--laranja)}
@@ -400,7 +402,7 @@ function render(){
           <div class="meta">${esc(v.placa)} · ${esc(v.perfil || '')}</div>
           <div class="meta">${esc(v.operacao)}${v.trecho ? ' · ' + esc(v.trecho) : ''}</div>
           <div class="meta">${esc(prog)}${v.planos && v.planos.length ? ' · plano ' + esc(v.planos.join(', ')) : ''}</div>
-          ${posTxt(v)}</td>
+          ${posTxt(v)}${v.vencimentos && v.vencimentos.length ? vencTxt(v.vencimentos) : ''}</td>
         ${CHECKS.map(([k]) => `<td>${celula(v.checks[k])}</td>`).join('')}</tr>`;
       if(aberto.has(id)){
         h += `<tr class="det"><td colspan="7"><div class="det-grid">${CHECKS.map(([k, rot]) => {
@@ -439,6 +441,16 @@ const brl = v => v == null ? '—' : v.toLocaleString('pt-BR', {style:'currency'
 const pct = v => v == null ? '—' : Math.round(v * 100) + '%';
 function corUso(u){ return u == null ? '#C3C9D3' : u >= .8 ? 'var(--ok)' : u >= .6 ? '#E39A1C' : 'var(--falha)'; }
 let frotaAberta = new Set();
+function vencTxt(vs){
+  if(!vs || !vs.length) return '<div class="venc"><span class="v-venc">sem GR/checklist cadastrado</span></div>';
+  const hoje = BASE.hoje, lim = new Date(hoje + 'T12:00:00'); lim.setDate(lim.getDate() + 15);
+  const l = lim.toISOString().slice(0, 10);
+  return '<div class="venc">' + vs.map(x => {
+    const c = x.validade < hoje ? 'v-venc' : x.validade <= l ? 'v-prox' : 'v-ok';
+    return `<span class="${c}">${esc(x.tipo.replace('GR ', ''))} ${brDate(x.validade)}</span>`;
+  }).join(' · ') + '</div>';
+}
+
 function periodoFrota(F){
   const sel = document.getElementById('f-periodo').value;
   const fim = F.fim;
@@ -505,7 +517,7 @@ function desenharFrota(){
     let h = `<tr class="v" data-p="${esc(f.placa)}">
       <td><div class="mot">${esc(f.placa)}</div><div class="meta">${esc(f.motorista || '—')}</div>
         <div class="meta">${esc([f.tipo, f.dono, f.vinculo_motorista].filter(Boolean).join(' · '))}</div>
-        <div class="meta">${esc(f.clientes.join(', '))}</div></td>
+        <div class="meta">${esc(f.clientes.join(', '))}</div>${vencTxt(f.vencimentos)}</td>
       <td><div class="uso"><div class="barra-u"><i style="width:${Math.round((f.utilizacao||0)*100)}%;background:${corUso(f.utilizacao)}"></i></div><b>${pct(f.utilizacao)}</b></div>
         <div class="meta">${f.dias_usados}/${f.dias_uteis} dias úteis · último ${esc(brDate(f.ultimo_uso)) || '—'}</div></td>
       <td>${prog}<div class="meta">${am}</div></td>

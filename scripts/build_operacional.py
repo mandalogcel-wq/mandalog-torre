@@ -147,6 +147,10 @@ def cel(linha: list[str], i: int) -> str:
 
 # ------------------------------------------------------------- GR (planilha)
 GR3C_PLACAS: set[str] = set()
+# Validade do checklist do veículo (Krona) por placa: aba CHECK LIST KRONA
+# (coluna VALIDADE) e, como reserva, a coluna CHECK LIST KRONA da aba
+# GERENCIAMENTO DE RISCO. Não é liberação de GR — é vistoria do veículo.
+CHECKLIST: dict[str, dict] = {}
 GR3C_NOMES: set[str] = set()
 
 
@@ -186,6 +190,10 @@ def carregar_gr() -> tuple[dict, dict]:
         add(placas, nome, {"gr": "Pamcary", "codigo": "",
                            "validade": max(dp).isoformat() if dp else "",
                            "status": cel(l, 20), "fonte": "planilha · GR"})
+        dc = datas_em(cel(l, 23))
+        for p in placas:
+            if p and dc and p not in CHECKLIST:
+                CHECKLIST[p] = {"validade": max(dc).isoformat(), "status": "", "tecnologia": cel(l, 14)}
         dk = datas_em(cel(l, 22))
         add(placas, nome, {"gr": "Krona", "codigo": cel(l, 25) or cel(l, 21),
                            "validade": max(dk).isoformat() if dk else "",
@@ -214,11 +222,16 @@ def carregar_gr() -> tuple[dict, dict]:
             GR3C_PLACAS.update(placas)
             if nome:
                 GR3C_NOMES.add(nome)
+        # VALIDADE (6) desta aba é do CHECKLIST, não da liberação Krona
+        # (corrigido em 02/12/2026: antes entrava como liberação).
         dk = datas_em(cel(l, 6))
-        if cel(l, 9) or dk:
-            add(placas, nome, {"gr": "Krona", "codigo": cel(l, 9),
-                               "validade": max(dk).isoformat() if dk else "",
-                               "status": cel(l, 7), "fonte": "planilha · check list Krona"})
+        for p in placas:
+            if p and (dk or cel(l, 7)):
+                atual = CHECKLIST.get(p, {}).get("validade", "")
+                nova = max(dk).isoformat() if dk else ""
+                if nova >= atual:
+                    CHECKLIST[p] = {"validade": nova, "status": cel(l, 7),
+                                    "tecnologia": cel(l, 5)}
 
     # Extrato Telerisco da Pamcary (aba com "TELERISCO" no nome). Lido por nome
     # de coluna: é colado inteiro a cada extrato novo. Sem placa: casa pelo nome.
@@ -803,6 +816,24 @@ def check_gr(placa: str, motorista: str, dia: date, manifestos: list[str],
     return chk("alerta", "liberação sem validade informada", det)
 
 
+def vencimentos(placa: str, motorista: str, gr_placa: dict, gr_nome: dict,
+                esl: dict | None) -> list[dict]:
+    """Validade de cada liberação (Krona e Pamcary, separadas) e do checklist.
+    Pega, por GR, a validade mais distante não bloqueada."""
+    libs = list(gr_placa.get(placa, [])) + buscar_nome(gr_nome, motorista)
+    out = []
+    for nome in ("Krona", "Pamcary"):
+        vs = [l["validade"] for l in libs if l["gr"].startswith(nome)
+              and l["validade"] and not l.get("bloqueio")]
+        if vs:
+            out.append({"tipo": f"GR {nome}", "validade": max(vs)})
+    ck = CHECKLIST.get(norm_placa(placa))
+    if ck and ck.get("validade"):
+        out.append({"tipo": "Checklist Krona", "validade": ck["validade"],
+                    "status": ck.get("status", "")})
+    return out
+
+
 def gr_3c(placa: str, motorista: str) -> bool:
     return norm_placa(placa) in GR3C_PLACAS or norm_nome(motorista) in GR3C_NOMES
 
@@ -1057,6 +1088,16 @@ def main() -> None:
                 "ocorrencia": chk("sem_dado", "sem coluna de ocorrência na aba"),
             },
         })
+
+    for v in veiculos:
+        v["vencimentos"] = vencimentos(norm_placa(v["placa"]), v["motorista"],
+                                       gr_placa, gr_nome, esl)
+        # Checklist no detalhe da GR, para quem confere a liberação ver tudo junto.
+        for x in v["vencimentos"]:
+            if x["tipo"] == "Checklist Krona":
+                v["checks"]["gr"].setdefault("detalhe", []).append(
+                    f"Checklist Krona: validade {br(x['validade'])}"
+                    + (f" · {x['status']}" if x.get("status") else ""))
 
     ordem = {"falha": 0, "alerta": 1, "sem_dado": 2, "ok": 3}
     for v in veiculos:

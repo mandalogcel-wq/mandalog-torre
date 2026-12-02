@@ -29,6 +29,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 SAIDA = RAIZ / "data" / "operacional.json"
 HORARIOS = (7, 12, 17)          # envio no grupo (Brasília)
 TETO = 8                        # itens listados por categoria
+DIAS_VENC = 15                  # antecedência do aviso de vencimento
 PAINEL = "mandalogcel-wq.github.io/mandalog-torre/operacional.html"
 
 
@@ -60,14 +61,27 @@ def montar(op: dict, agora: datetime, slot_hora: int) -> tuple[str, int]:
     doc_prog = [linha(v, "documentos") for v in prog if v["checks"]["documentos"]["estado"] in ("falha", "alerta")]
     sm = [linha(v, "sm") for v in hoje_v if v["checks"]["sm"]["estado"] in ("falha", "alerta")]
     gr = [linha(v, "gr") for v in hoje_v if v["checks"]["gr"]["estado"] == "falha"]
-    lim = (hoje + timedelta(days=7)).isoformat()
-    gr_vence = []
-    vistos = set()
-    for v in hoje_v:
-        ve = v["checks"]["gr"].get("vence")
-        if ve and ve <= lim and v["placa"] not in vistos:
-            vistos.add(v["placa"])
-            gr_vence.append(f"• {v['placa']} · {(v['motorista'] or '—').title()} — vence {bo.br(ve)}")
+    # Vencimentos próximos (15 dias) ou já vencidos: GR Krona, GR Pamcary e
+    # checklist Krona, de quem rodou hoje e da frota dedicada.
+    lim = (hoje + timedelta(days=DIAS_VENC)).isoformat()
+    hj = hoje.isoformat()
+    gr_vence, vencidos, vistos = [], [], set()
+    fontes = [(v["placa"], v["motorista"], v.get("vencimentos") or []) for v in hoje_v]
+    fontes += [(f["placa"], f.get("motorista") or "", f.get("vencimentos") or [])
+               for f in (op.get("frota") or {}).get("veiculos", [])]
+    for placa, mot, vs in fontes:
+        if placa in vistos:
+            continue
+        vistos.add(placa)
+        prox = [x for x in vs if hj <= x["validade"] <= lim]
+        venc = [x for x in vs if x["validade"] < hj and x["tipo"] == "Checklist Krona"]
+        nome = (mot or "—").split(" ")[0].title()
+        if prox:
+            gr_vence.append(f"• {placa} · {nome} — " + " · ".join(
+                f"{x['tipo']} {bo.br(x['validade'])}" for x in sorted(prox, key=lambda x: x["validade"])))
+        if venc:
+            vencidos.append(f"• {placa} · {nome} — " + " · ".join(
+                f"{x['tipo']} venceu {bo.br(x['validade'])}" for x in venc))
     oco = [linha(v, "ocorrencia") for v in rota + pend if v["checks"]["ocorrencia"]["estado"] == "falha"]
 
     frota_txt = []
@@ -86,7 +100,8 @@ def montar(op: dict, agora: datetime, slot_hora: int) -> tuple[str, int]:
     corpo += bloco("🟠 *Programados sem documento (emitir antes da saída)*", doc_prog)
     corpo += bloco("🔴 *SM da Krona pendente / acima da cobertura*", sm)
     corpo += bloco("🔴 *GR sem liberação ou vencida*", gr)
-    corpo += bloco("🟡 *GR vencendo em até 7 dias*", gr_vence)
+    corpo += bloco("🔴 *Checklist Krona vencido*", vencidos)
+    corpo += bloco(f"🟡 *Vencendo em até {DIAS_VENC} dias (GR Krona, Pamcary, checklist)*", gr_vence)
     corpo += bloco("🟡 *NF não entregue sem nº de ocorrência*", oco)
     if slot_hora == 17:
         corpo += bloco("🚚 *Frota dedicada SEM programação amanhã*", frota_txt)

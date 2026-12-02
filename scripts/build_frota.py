@@ -144,6 +144,8 @@ def main() -> None:
             if m["dia"] == hoje.isoformat():
                 prog_hoje[p].add(m["cliente"])
 
+    GR = bo.carregar_gr()   # liberações e checklist para os vencimentos
+
     # Posição e situação de hoje, vindas da torre operacional
     veic_hoje = {bo.norm_placa(v["placa"]): v for v in op.get("veiculos", [])
                  if v.get("data") == hoje.isoformat()}
@@ -199,6 +201,9 @@ def main() -> None:
             "amanha": sorted(x for x in prog_amanha.get(p, set()) if x),
             "situacao_hoje": (vh or {}).get("situacao", ""),
             "posicao": (vh or {}).get("posicao"),
+            "vencimentos": bo.vencimentos(p, (max(reg["motoristas"], key=reg["motoristas"].get)
+                                              if reg["motoristas"] else (vh or {}).get("motorista", "")),
+                                           GR[0], GR[1], None),
         })
     frota.sort(key=lambda f: (f["utilizacao"] if f["utilizacao"] is not None else 2, f["placa"]))
     op["frota"] = {"gerado_em": datetime.now(bo.BRT).isoformat(timespec="seconds"),
