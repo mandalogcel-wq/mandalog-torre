@@ -309,7 +309,7 @@ def carregar_esl(hoje: date) -> dict | None:
 
 
 # ----------------------------------------------------------------- checagens
-def check_documentos(nfs: list[dict], esl: dict | None) -> dict:
+def check_documentos(nfs: list[dict], esl: dict | None, saiu: bool = True) -> dict:
     sem_cte = [n["nf"] for n in nfs if not n.get("emitido")]
     sem_mft = [n["nf"] for n in nfs if not n.get("manifesto")]
     manifestos = sorted({n["manifesto"] for n in nfs if n.get("manifesto")})
@@ -322,13 +322,19 @@ def check_documentos(nfs: list[dict], esl: dict | None) -> dict:
     if esl is not None:
         fora_esl = [m for m in manifestos if m not in esl]
         if fora_esl:
-            det.append(f"manifesto não encontrado no ESL: {', '.join(fora_esl)}")
+            # O relatório 378 não cobre todos os manifestos (02/12/2026: só
+            # trazia 30/11 e 01/12, e faltavam números do meio da faixa). Por
+            # isso ausência no ESL é informação, não pendência.
+            det.append(f"não consta no relatório 378 do ESL: {', '.join(fora_esl)}")
     if sem_cte or sem_mft:
-        return chk("falha", f"{len(set(sem_cte) | set(sem_mft))} de {len(nfs)} NF "
-                   "sem documento", det, manifestos=manifestos)
-    if fora_esl:
-        return chk("alerta", "manifesto fora do ESL", det, manifestos=manifestos)
-    fonte = "conferido no ESL" if esl is not None else "pela planilha"
+        n = len(set(sem_cte) | set(sem_mft))
+        if not saiu:
+            return chk("alerta", f"{n} de {len(nfs)} NF sem documento · emitir "
+                       "antes da saída", det, manifestos=manifestos)
+        return chk("falha", f"{n} de {len(nfs)} NF sem documento", det,
+                   manifestos=manifestos)
+    conf = [m for m in manifestos if esl is not None and m in esl]
+    fonte = "conferido no ESL" if conf else "pela planilha"
     return chk("ok", f"CT-e e manifesto {', '.join(manifestos)} ({fonte})",
                det, manifestos=manifestos)
 
@@ -469,10 +475,19 @@ def extras_ocorrencia() -> dict:
     return out
 
 
+def saiu(nfs: list[dict]) -> bool:
+    """Há sinal de que o veículo saiu: alguma NF com desfecho ou movimento no
+    GreenMile. Sem isso, no dia, ele está programado (carregando ou na fila)."""
+    return any(n["classe"] != "semapont" or n.get("gm_status") or
+               n.get("gm_partida") or n.get("gm_chegada") for n in nfs)
+
+
 def situacao(nfs: list[dict], passado: bool) -> str:
     abertas = [n for n in nfs if n["classe"] in ("andamento", "semapont")]
     if abertas:
-        return "pendente" if passado else "em_rota"
+        if passado:
+            return "pendente"
+        return "em_rota" if saiu(nfs) else "programado"
     return "finalizado" if any(n["classe"] == "entregue" for n in nfs) else "encerrado"
 
 
@@ -508,7 +523,7 @@ def main() -> None:
         if passado and sit != "pendente":
             continue
         motorista = next((n["motorista"] for n in nfs if n.get("motorista")), "")
-        docs = check_documentos(nfs, esl)
+        docs = check_documentos(nfs, esl, saiu=passado or sit != "programado")
         manifestos = docs.get("manifestos", [])
         cont = defaultdict(int)
         for n in nfs:
@@ -526,7 +541,8 @@ def main() -> None:
                 "gr": check_gr(placa, motorista, dia, manifestos, gr_placa, gr_nome, esl),
                 "sm": check_sm(True, manifestos, esl),
                 "rota": chk("sem_dado", "aguardando integração com o Conecto"),
-                "sac": check_sac(nfs, passado),
+                "sac": (chk("ok", "veículo ainda não saiu")
+                        if sit == "programado" else check_sac(nfs, passado)),
                 "ocorrencia": check_ocorrencia(nfs, extra, passado),
             },
         })
@@ -548,8 +564,6 @@ def main() -> None:
         sem_mft = [v for v in vs if not v.get("manifesto")]
         if sem_mft:
             docs = chk("falha", f"{len(sem_mft)} viagem sem manifesto")
-        elif esl is not None and any(m not in esl for m in manifestos):
-            docs = chk("alerta", "manifesto fora do ESL", manifestos=manifestos)
         else:
             docs = chk("ok", "manifesto " + ", ".join(manifestos), manifestos=manifestos)
         veiculos.append({

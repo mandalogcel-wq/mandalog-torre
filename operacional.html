@@ -96,6 +96,7 @@ tr.det td{background:#FAFBFC;padding:12px 16px 16px}
     <div class="barra">
       <div class="abas" id="abas">
         <button data-s="em_rota" class="on">Em rota hoje</button>
+        <button data-s="programado">Programados (não saíram)</button>
         <button data-s="pendente">Abertos de dias anteriores</button>
         <button data-s="finalizado">Finalizados hoje</button>
         <button data-s="todos">Todos</button>
@@ -153,6 +154,7 @@ async function carregar(){
 
 function noRecorte(v){
   if(aba === 'todos') return true;
+  if(aba === 'em_rota') return v.situacao === 'em_rota';
   if(aba === 'finalizado') return v.situacao === 'finalizado' || v.situacao === 'encerrado';
   return v.situacao === aba;
 }
