@@ -22,6 +22,7 @@ import gspread
 from google.oauth2.service_account import Credentials
 
 BRT = timezone(timedelta(hours=-3))
+VALS: dict = {}
 
 
 def planilha() -> list[dict]:
@@ -30,11 +31,13 @@ def planilha() -> list[dict]:
         scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"])
     sh = gspread.authorize(cred).open_by_key(os.environ["SHEET_ID"])
     out = []
+    VALS.clear()
     for ws in sh.worksheets():
         item = {"gid": ws.id, "titulo": ws.title,
                 "linhas": ws.row_count, "colunas": ws.col_count}
         try:
             vals = ws.get_all_values()
+            VALS[ws.title] = vals
             item["preenchidas"] = len(vals)
             item["topo"] = vals[:3]
             item["fim"] = vals[-12:] if len(vals) > 3 else []
@@ -42,6 +45,42 @@ def planilha() -> list[dict]:
             item["erro"] = repr(e)
         out.append(item)
     return out
+
+
+# Frota dos últimos 14 dias por aba: (data, motorista, placa, perfil/praça).
+FROTA_COLS = {
+    "CAFÉ-GRU": (3, 14, 15, 16, None), "CAFÉ - SJC": (3, 14, 15, 16, None),
+    "CAFÉ-ITA": (3, 14, 15, 16, None), "CAFÉ - SUMARÉ": (2, 12, 13, 11, 3),
+    "ARCOR": (0, 18, 19, 12, None), "SUPPLEY": (0, 11, 12, 8, None),
+}
+
+
+def frota(abas: list[dict], vals_por_titulo: dict) -> list[dict]:
+    import re
+    hoje = datetime.now(BRT).date()
+    out = {}
+    for titulo, (cd, cm, cp, cperf, cmeso) in FROTA_COLS.items():
+        for l in vals_por_titulo.get(titulo, [])[1:]:
+            g = lambda i: l[i].strip() if i is not None and i < len(l) else ""
+            m = re.fullmatch(r"(\d{2})/(\d{2})/(\d{4})", g(cd))
+            if not m:
+                continue
+            d = datetime(int(m[3]), int(m[2]), int(m[1])).date()
+            if not (0 <= (hoje - d).days <= 14):
+                continue
+            placa = re.sub(r"[^A-Z0-9]", "", g(cp).upper())
+            if not placa:
+                continue
+            k = (titulo, placa)
+            r = out.setdefault(k, {"aba": titulo, "placa": placa, "motorista": g(cm),
+                                   "perfil": g(cperf), "praca": g(cmeso) or titulo,
+                                   "dias": set()})
+            r["dias"].add(d.isoformat())
+    res = []
+    for r in out.values():
+        r["dias_rodados"] = len(r["dias"]); r["ultimo_dia"] = max(r["dias"]); del r["dias"]
+        res.append(r)
+    return res
 
 
 def esl(relatorio: str, tabela: str, dias: int = 2) -> dict:
@@ -71,6 +110,7 @@ def esl(relatorio: str, tabela: str, dias: int = 2) -> dict:
 def main() -> None:
     rel = {"em": datetime.now(BRT).isoformat(timespec="seconds"),
            "planilha": planilha(), "esl_378": esl("378", "manifests")}
+    rel["frota"] = frota(rel["planilha"], VALS)
     with open(os.environ["SAIDA"], "w", encoding="utf-8") as f:
         json.dump(rel, f, ensure_ascii=False)
     print("sondagem concluída; resultado cifrado no artefato.")
