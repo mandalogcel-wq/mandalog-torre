@@ -417,7 +417,11 @@ def carregar_fretes_esl(hoje: date) -> dict | None:
             por_nf[nf].append(f)
         if f["mft"]:
             por_mft[f["mft"]].append(f)
-    print(f"  ESL fretes (6060): {len(fretes)} fretes, {len(por_nf)} NFs ({inicio} a {hoje}).")
+    tipos = defaultdict(int)
+    for r in fretes:
+        tipos[str(r.get("type") or "?")] += 1
+    print(f"  ESL fretes (6060): {len(fretes)} fretes, {len(por_nf)} NFs ({inicio} a {hoje})"
+          f" · tipos: {dict(tipos)}.")
     return {"por_nf": por_nf, "por_mft": por_mft}
 
 
@@ -430,14 +434,29 @@ def frete_da_viagem(fretes: dict | None, nf: str, dia: date) -> dict | None:
              if f["dia"] and f["dia"] <= dia.isoformat()]
     if not cands:
         return None
-    return max(cands, key=lambda f: (f["dia"], f["id"] or 0))
+    # A mesma NF aparece também no frete de TRANSFERÊNCIA (CD Sumaré → cross de
+    # Bauru/Marília), que leva as NFs de vários veículos num frete só. Para a
+    # entrega, vale o frete mais específico: o da data mais recente e, nela, o
+    # com menos NFs. Sem isso, quatro Fiorinos herdaram R$ 501 mil cada
+    # (02/12/2026) e acusaram falta de SM.
+    ultimo = max(f["dia"] for f in cands)
+    do_dia = [f for f in cands if f["dia"] == ultimo]
+    normais = [f for f in do_dia if "transf" not in f["tipo"].lower()] or do_dia
+    return min(normais, key=lambda f: (len(f["nfs"]) or 9999, -(f["id"] or 0)))
 
 
-def valor_carga(fretes_viagem: list[dict]) -> float:
+def valor_carga(fretes_viagem: list[dict], nfs_veiculo: set | None = None) -> float:
+    """Soma do valor das NFs do veículo. Frete que tem NFs de outros veículos
+    entra proporcional às NFs deste (o ESL só dá o valor total do frete)."""
     vistos, total = set(), 0.0
     for f in fretes_viagem:
-        if f and f["id"] not in vistos:
-            vistos.add(f["id"])
+        if not f or f["id"] in vistos:
+            continue
+        vistos.add(f["id"])
+        if nfs_veiculo and f["nfs"]:
+            nossas = sum(1 for x in f["nfs"] if x in nfs_veiculo)
+            total += f["valor"] * nossas / len(f["nfs"])
+        else:
             total += f["valor"]
     return total
 
@@ -892,7 +911,8 @@ def main() -> None:
         docs = check_documentos(nfs, esl, saiu=passado or sit != "programado",
                                 fretes=fretes, dia=dia)
         manifestos = docs.get("manifestos", [])
-        valor = valor_carga([frete_da_viagem(fretes, n["nf"], dia) for n in nfs]) \
+        nfs_v = {str(n["nf"]).strip().lstrip("0") for n in nfs}
+        valor = valor_carga([frete_da_viagem(fretes, n["nf"], dia) for n in nfs], nfs_v) \
             if fretes else 0.0
         cont = defaultdict(int)
         for n in nfs:
