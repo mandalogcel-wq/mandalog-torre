@@ -60,7 +60,11 @@ SAIDA = DADOS / "operacional.json"
 
 BRT = timezone(timedelta(hours=-3))
 JANELA_DIAS = 3              # dias anteriores que ainda aparecem (abertos)
-LIMITE_SM = 100_000.0        # R$: acima disso o café exige SM
+# SM da Krona (regra do Marcus, 02/12/2026): café acima de R$ 100 mil; demais
+# operações acima de R$ 700 mil. Cobertura máxima da apólice: R$ 1,2 milhão.
+LIMITE_SM = 100_000.0
+LIMITE_SM_OUTRAS = 700_000.0
+COBERTURA_MAX = 1_200_000.0
 
 # Operação -> arquivo cru, para reler as colunas de ocorrência.
 ARQUIVO_DA_OPERACAO = {
@@ -354,6 +358,95 @@ def carregar_esl(hoje: date) -> dict | None:
     return mft
 
 
+def carregar_fretes_esl(hoje: date) -> dict | None:
+    """Relatório 6060 (tbd_frete): um frete por linha, com as NFs, o CT-e, o
+    manifesto e a placa do manifesto, e o valor das NFs. É a fonte de verdade
+    de documento: a coluna EMITIDO/MANIFESTO da planilha atrasa (02/12/2026:
+    NF 579791 com CT-e 291839 no ESL e planilha vazia).
+
+    Devolve {"por_nf": {nf: [fretes]}, "por_mft": {mft: [fretes]}} ou None.
+    """
+    tok = os.environ.get("ESL_TOKEN", "").strip()
+    if not tok:
+        return None
+    inicio = hoje - timedelta(days=JANELA_DIAS + 3)
+    fretes, pagina = [], 1
+    while pagina <= 20:
+        corpo = json.dumps({"search": {"freights": {
+            "service_at": f"{inicio.isoformat()} - {hoje.isoformat()}"}},
+            "page": str(pagina), "per": "1000"}).encode()
+        linhas = None
+        for tentativa in range(4):
+            req = urllib.request.Request(
+                "https://mandalog.eslcloud.com.br/api/analytics/reports/6060/data",
+                data=corpo, method="GET",
+                headers={"Authorization": f"Bearer {tok}",
+                         "Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=120) as r:
+                    linhas = json.loads(r.read().decode("utf-8"))
+                break
+            except urllib.error.HTTPError as e:
+                if e.code == 429 and tentativa < 3:
+                    time.sleep(8 * (tentativa + 1))
+                    continue
+                print(f"  aviso: ESL (fretes) respondeu HTTP {e.code} — seguindo sem.")
+                return None
+            except Exception as e:  # noqa: BLE001
+                print(f"  aviso: ESL (fretes) indisponível ({e.__class__.__name__}).")
+                return None
+        if isinstance(linhas, dict):
+            linhas = linhas.get("data") or []
+        if not linhas:
+            break
+        fretes.extend(linhas)
+        if len(linhas) < 1000:
+            break
+        pagina += 1
+        time.sleep(4)
+    por_nf, por_mft = defaultdict(list), defaultdict(list)
+    for r in fretes:
+        def num(v):
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                return 0.0
+        f = {"id": r.get("id"), "dia": str(r.get("service_at_day") or "")[:10],
+             "nfs": [str(x).strip().lstrip("0") for x in (r.get("invoices_mapping") or [])],
+             "cte": str(r.get("fit_fhe_cte_number") or ""),
+             "cte_em": str(r.get("fit_fhe_cte_issued_at") or "")[:16],
+             "mft": str(r.get("fit_fte_l_y_mft_sequence_code") or ""),
+             "placa_mft": norm_placa(r.get("fit_fte_l_y_mft_vie_license_plate") or ""),
+             "valor": num(r.get("invoices_value")), "tipo": str(r.get("type") or "")}
+        for nf in f["nfs"]:
+            por_nf[nf].append(f)
+        if f["mft"]:
+            por_mft[f["mft"]].append(f)
+    print(f"  ESL fretes (6060): {len(fretes)} fretes, {len(por_nf)} NFs ({inicio} a {hoje}).")
+    return {"por_nf": por_nf, "por_mft": por_mft}
+
+
+def frete_da_viagem(fretes: dict | None, nf: str, dia: date) -> dict | None:
+    """Frete da NF para esta saída: o mais recente com data até o dia da saída
+    (reentrega gera frete novo e exige CT-e novo — regra de 02/12/2026)."""
+    if not fretes:
+        return None
+    cands = [f for f in fretes["por_nf"].get(str(nf).strip().lstrip("0"), [])
+             if f["dia"] and f["dia"] <= dia.isoformat()]
+    if not cands:
+        return None
+    return max(cands, key=lambda f: (f["dia"], f["id"] or 0))
+
+
+def valor_carga(fretes_viagem: list[dict]) -> float:
+    vistos, total = set(), 0.0
+    for f in fretes_viagem:
+        if f and f["id"] not in vistos:
+            vistos.add(f["id"])
+            total += f["valor"]
+    return total
+
+
 # --------------------------------------------------------------------- Krona
 def carregar_krona() -> dict | None:
     """Última posição por placa (LastPositionAllVehicles). Reaproveita o
@@ -497,11 +590,49 @@ def posicao(placa: str, krona: dict | None) -> dict | None:
 
 
 # ----------------------------------------------------------------- checagens
-def check_documentos(nfs: list[dict], esl: dict | None, saiu: bool = True) -> dict:
+def check_documentos(nfs: list[dict], esl: dict | None, saiu: bool = True,
+                     fretes: dict | None = None, dia: date | None = None) -> dict:
+    """CT-e e manifesto por NF. Com o ESL (6060) conectado, ele decide: o frete
+    desta saída precisa ter CT-e e estar num manifesto. Sem ESL, vale a planilha."""
+    det = []
+    if fretes is not None and dia is not None:
+        sem_cte, sem_mft, sem_frete, mfts, ctes = [], [], [], set(), set()
+        for n in nfs:
+            f = frete_da_viagem(fretes, n["nf"], dia)
+            if not f:
+                sem_frete.append(n["nf"])
+                continue
+            if f["cte"]:
+                ctes.add(f["cte"])
+            else:
+                sem_cte.append(n["nf"])
+            if f["mft"]:
+                mfts.add(f["mft"])
+            elif not n.get("manifesto"):
+                sem_mft.append(n["nf"])
+            else:
+                mfts.add(n["manifesto"])
+        manifestos = sorted(mfts)
+        if sem_frete:
+            det.append(f"{len(sem_frete)} NF sem frete no ESL: {', '.join(sem_frete[:8])}")
+        if sem_cte:
+            det.append(f"{len(sem_cte)} NF com frete sem CT-e no ESL: {', '.join(sem_cte[:8])}")
+        if sem_mft:
+            det.append(f"{len(sem_mft)} NF sem manifesto: {', '.join(sem_mft[:8])}")
+        if ctes:
+            det.append("CT-e: " + ", ".join(sorted(ctes)[:10]))
+        faltam = set(sem_frete) | set(sem_cte) | set(sem_mft)
+        if faltam:
+            txt = f"{len(faltam)} de {len(nfs)} NF sem documento"
+            if not saiu:
+                return chk("alerta", txt + " · emitir antes da saída", det, manifestos=manifestos)
+            return chk("falha", txt, det, manifestos=manifestos)
+        return chk("ok", f"CT-e e manifesto {', '.join(manifestos)} (ESL)", det,
+                   manifestos=manifestos)
+
     sem_cte = [n["nf"] for n in nfs if not n.get("emitido")]
     sem_mft = [n["nf"] for n in nfs if not n.get("manifesto")]
     manifestos = sorted({n["manifesto"] for n in nfs if n.get("manifesto")})
-    det = []
     if sem_cte:
         det.append(f"{len(sem_cte)} NF sem CT-e emitido: {', '.join(sem_cte[:8])}")
     if sem_mft:
@@ -528,9 +659,12 @@ def check_documentos(nfs: list[dict], esl: dict | None, saiu: bool = True) -> di
 
 
 def check_gr(placa: str, motorista: str, dia: date, manifestos: list[str],
-             gr_placa: dict, gr_nome: dict, esl: dict | None) -> dict:
+             gr_placa: dict, gr_nome: dict, esl: dict | None, valor: float = 0.0) -> dict:
+    """GR: basta Krona OU Pamcary vigente (regra de 02/12/2026). GUEP é a GR da
+    3 Corações e só vale para veículo que roda na GR 3C."""
     libs = list(gr_placa.get(placa, [])) + buscar_nome(gr_nome, motorista)
-    valor = sum(esl[m]["valor_nf"] for m in manifestos if m in esl) if esl else 0.0
+    if not gr_3c(placa, motorista):
+        libs = [l for l in libs if not l["gr"].upper().startswith("GUEP")]
     if esl:
         # O protocolo de GR é do cadastro do motorista no ESL e vem em todo
         # manifesto dele. Vale o do próprio manifesto e, se ele não constar no
@@ -599,7 +733,8 @@ def gr_3c(placa: str, motorista: str) -> bool:
 
 def check_sm(cafe: bool, manifestos: list[str], esl: dict | None,
              placa: str = "", motorista: str = "", pos: dict | None = None,
-             sms: list | None = None, conecto_ok: bool = False) -> dict:
+             sms: list | None = None, conecto_ok: bool = False,
+             valor: float | None = None) -> dict:
     rastreio = []
     sms = sms or []
     if sms:
@@ -608,24 +743,22 @@ def check_sm(cafe: bool, manifestos: list[str], esl: dict | None,
     if pos:
         rastreio.append(f"Krona: última posição {pos['quando'][:16].replace('T', ' ')}"
                         f" ({pos['idade_h']} h) · {pos['endereco'] or 's/ endereço'}")
-    if not cafe:
-        if sms:
-            return chk("ok", "SM " + ", ".join(sorted({str(s.get('sme')) for s in sms})), rastreio)
-        return chk("sem_dado", "regra de SM definida só para o café", rastreio)
-    if gr_3c(placa, motorista):
+    if cafe and gr_3c(placa, motorista):
         return chk("ok", "GR 3C (GUEP) · monitoramento Trafegus",
                    ["Liberado e monitorado pela GR da 3 Corações: não exige SM "
                     "da Mandalog na Krona."] + rastreio)
-    if esl is None:
-        return chk("sem_dado", "valor da carga indisponível (ESL não conectado)", rastreio)
-    valores = [esl[m]["valor_nf"] for m in manifestos if m in esl]
-    if not valores:
+    if not valor:
         if sms:
             return chk("ok", "SM " + ", ".join(sorted({str(s.get('sme')) for s in sms})), rastreio)
         return chk("sem_dado", "valor da carga não consta no ESL", rastreio)
-    total = sum(valores)
+    total = valor
     v = f"R$ {total:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-    if total <= LIMITE_SM:
+    limite = LIMITE_SM if cafe else LIMITE_SM_OUTRAS
+    if total > COBERTURA_MAX:
+        return chk("falha", f"carga {v} acima da cobertura máxima (R$ 1,2 mi)",
+                   ["A apólice cobre até R$ 1.200.000 por embarque."] + rastreio,
+                   valor=total, exige=True)
+    if total <= limite:
         return chk("ok", f"não exige SM ({v})", rastreio, valor=total)
     if sms:
         return chk("ok", f"SM {', '.join(sorted({str(s.get('sme')) for s in sms}))}"
@@ -736,6 +869,7 @@ def main() -> None:
     gr_placa, gr_nome = carregar_gr()
     print(f"  GR: {len(gr_placa)} placas e {len(gr_nome)} motoristas com liberação.")
     esl = carregar_esl(hoje)
+    fretes = carregar_fretes_esl(hoje)
     extra = extras_ocorrencia()
     krona = carregar_krona()
     conecto = carregar_conecto()
@@ -760,8 +894,11 @@ def main() -> None:
         if passado and sit != "pendente":
             continue
         motorista = next((n["motorista"] for n in nfs if n.get("motorista")), "")
-        docs = check_documentos(nfs, esl, saiu=passado or sit != "programado")
+        docs = check_documentos(nfs, esl, saiu=passado or sit != "programado",
+                                fretes=fretes, dia=dia)
         manifestos = docs.get("manifestos", [])
+        valor = valor_carga([frete_da_viagem(fretes, n["nf"], dia) for n in nfs]) \
+            if fretes else 0.0
         cont = defaultdict(int)
         for n in nfs:
             cont[n["classe"]] += 1
@@ -777,10 +914,11 @@ def main() -> None:
             "posicao": posicao(placa, krona),
             "checks": {
                 "documentos": docs,
-                "gr": check_gr(placa, motorista, dia, manifestos, gr_placa, gr_nome, esl),
+                "gr": check_gr(placa, motorista, dia, manifestos, gr_placa, gr_nome,
+                               esl, valor),
                 "sm": check_sm(True, manifestos, esl, placa, motorista,
                                posicao(placa, krona), sm_no_grupo(placa, dia, conecto),
-                               conecto_ok),
+                               conecto_ok, valor),
                 "rota": rota_programado(check_rota(placa, dia, conecto), sit),
                 "sac": (chk("ok", "veículo ainda não saiu")
                         if sit == "programado" else check_sac(nfs, passado)),
@@ -803,10 +941,21 @@ def main() -> None:
         motorista = next((v["motorista"] for v in vs if v.get("motorista")), "")
         manifestos = sorted({str(v["manifesto"]) for v in vs if v.get("manifesto")})
         sem_mft = [v for v in vs if not v.get("manifesto")]
+        # Valor e CT-e pelo ESL: os fretes que estão nos manifestos da viagem.
+        fv = [f for m in manifestos for f in (fretes or {}).get("por_mft", {}).get(m, [])]
+        valor = valor_carga(fv)
+        sem_cte_v = sorted({nf for f in fv if not f["cte"] for nf in f["nfs"]})
         if sem_mft:
             docs = chk("falha", f"{len(sem_mft)} viagem sem manifesto")
+        elif sem_cte_v:
+            docs = chk("falha", f"{len(sem_cte_v)} NF sem CT-e no manifesto",
+                       ["NF sem CT-e no ESL: " + ", ".join(sem_cte_v[:8])],
+                       manifestos=manifestos)
         else:
-            docs = chk("ok", "manifesto " + ", ".join(manifestos), manifestos=manifestos)
+            fonte = " (ESL)" if fv else ""
+            docs = chk("ok", "manifesto " + ", ".join(manifestos) + fonte,
+                       ["CT-e: " + ", ".join(sorted({f['cte'] for f in fv if f['cte']}))[:300]]
+                       if fv else None, manifestos=manifestos)
         veiculos.append({
             "data": dia_iso, "operacao": cliente, "cliente": cliente,
             "placa": placa, "motorista": motorista or "não alocado",
@@ -819,9 +968,10 @@ def main() -> None:
             "checks": {
                 "documentos": docs,
                 "gr": check_gr(norm_placa(placa), motorista, dia, manifestos,
-                               gr_placa, gr_nome, esl),
+                               gr_placa, gr_nome, esl, valor),
                 "sm": check_sm(False, manifestos, esl, placa, motorista,
-                               posicao(placa, krona), sm_no_grupo(placa, dia, conecto)),
+                               posicao(placa, krona), sm_no_grupo(placa, dia, conecto),
+                               conecto_ok, valor),
                 "rota": check_rota(placa, dia, conecto),
                 "sac": chk("sem_dado", "acompanhamento por viagem, sem NF a NF"),
                 "ocorrencia": chk("sem_dado", "sem coluna de ocorrência na aba"),
@@ -843,7 +993,7 @@ def main() -> None:
         "fontes": {
             "planilha": True,
             "greenmile": bool((cafe.get("greenmile") or {}).get("disponivel", True)),
-            "esl": esl is not None,
+            "esl": esl is not None or fretes is not None,
             "gr_planilha": bool(gr_placa or gr_nome),
             "conecto": conecto_ok,
             "krona": krona is not None,
