@@ -118,6 +118,7 @@ tr.det td{background:#FAFBFC;padding:12px 16px 16px}
       <b>Regras.</b> CT-e/manifesto: coluna EMITIDO e nº de manifesto em toda NF (conferido no ESL quando conectado).
       GR: liberação vigente na data em Pamcary, GUEP ou Krona; Pamcary exige perfil com cobertura, sem restrição no embarcador e carga dentro do limite do perfil.
       SM: café pela apólice Mandalog com carga acima de R$ 100 mil exige SM na Krona; veículo na GR da 3C (GUEP + Trafegus) não exige.
+      SM e rota no grupo: lidas dos grupos do WhatsApp (Conecto) de hora em hora, das 6h às 20h.
       SAC: toda NF com desfecho lançado (no dia é alerta; de dia anterior, falha).
       Ocorrência: toda NF não entregue precisa de número e motivo na planilha.
       Cinza = fonte ainda não integrada.
@@ -244,7 +245,7 @@ function render(){
 
 function montar(){
   const f = BASE.fontes || {};
-  const nomes = [['planilha','Planilha'],['greenmile','GreenMile'],['gr_planilha','GR (planilha + Pamcary)'],['esl','ESL'],['krona','Krona (posição)'],['conecto','Grupos WhatsApp']];
+  const nomes = [['planilha','Planilha'],['greenmile','GreenMile'],['gr_planilha','GR (planilha + Pamcary)'],['esl','ESL'],['krona','Krona (posição)'],['conecto','Grupos WhatsApp (Conecto)']];
   document.getElementById('fontes').innerHTML = nomes.map(([k, n]) =>
     `<span class="fonte ${f[k] ? '' : 'off'}">${f[k] ? '●' : '○'} ${esc(n)}${f[k] ? '' : ' · sem integração'}</span>`).join('');
   const ops = [...new Set(BASE.veiculos.map(v => v.operacao))].sort();

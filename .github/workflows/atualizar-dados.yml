@@ -97,6 +97,10 @@ jobs:
           ESL_TOKEN: ${{ secrets.ESL_TOKEN }}
           KRONA_EMPRESA: ${{ secrets.KRONA_EMPRESA }}
           KRONA_SENHA:   ${{ secrets.KRONA_SENHA }}
+          # SM e rota lidas dos grupos do Conecto (tabela torre_conecto, exposta
+          # pela mesma API do GreenMile).
+          N8N_WEBHOOK_URL: ${{ secrets.N8N_WEBHOOK_URL }}
+          N8N_WEBHOOK_TOKEN: ${{ secrets.N8N_WEBHOOK_TOKEN }}
         run: |
           python3 scripts/build_operacional.py || echo "aviso - torre operacional não gerada"
       # Um payload por cliente, e a prova de que não vazou nada entre eles.

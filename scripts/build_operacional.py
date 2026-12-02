@@ -26,7 +26,10 @@ um, seis checagens, cada uma com estado `ok`, `alerta`, `falha` ou `sem_dado`:
                   grupo depende da integração com o Conecto — até lá, a
                   checagem diz quem precisa de SM, mas não confirma.
   4. rota         rota adiantada no grupo do motorista antes do carregamento.
-                  Depende da integração com o Conecto: sai `sem_dado`.
+                  Vem da tabela torre_conecto do n8n, alimentada de hora em
+                  hora (6h–20h) por uma rotina na nuvem do Claude que lê os
+                  grupos do Conecto. A mesma tabela traz as SMs (SME) que o bot
+                  da Krona posta no grupo INTEGRACAO - MANDALOG.
   5. sac          monitoramento do SAC: toda NF com desfecho lançado. No dia,
                   NF sem apontamento é alerta; de dia anterior, é falha.
   6. ocorrencia   toda NF não entregue tem ocorrência com número e motivo.
@@ -386,6 +389,85 @@ def carregar_krona() -> dict | None:
     return out
 
 
+# ------------------------------------------------------------------ Conecto
+FRESCOR_CONECTO_H = 3   # a rotina roda de hora em hora; 3 h sem gravar = parada
+
+
+def carregar_conecto() -> dict | None:
+    """SM e rota por placa, da tabela torre_conecto (via API da torre no n8n).
+
+    Devolve {"sm": {placa: [linhas]}, "rota": {placa: [linhas]}, "fresco": bool}
+    ou None se a API não respondeu.
+    """
+    url = os.environ.get("N8N_WEBHOOK_URL", "").strip()
+    tok = os.environ.get("N8N_WEBHOOK_TOKEN", "").strip()
+    if not (url and tok):
+        print("  aviso: N8N_WEBHOOK_URL/TOKEN ausentes — sem dado do Conecto.")
+        return None
+    try:
+        req = urllib.request.Request(url, headers={"X-Torre-Token": tok})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            payload = json.loads(r.read().decode("utf-8"))
+    except Exception as e:  # noqa: BLE001
+        print(f"  aviso: API da torre indisponível para o Conecto ({e.__class__.__name__}).")
+        return None
+    linhas = payload.get("conecto")
+    if linhas is None:
+        print("  aviso: API da torre ainda não expõe a tabela torre_conecto.")
+        return None
+    out = {"sm": defaultdict(list), "rota": defaultdict(list), "fresco": False}
+    ultimo = ""
+    for l in linhas:
+        placa = norm_placa(l.get("placa") or "")
+        tipo = (l.get("tipo") or "").lower()
+        if placa and tipo in ("sm", "rota"):
+            out[tipo][placa].append(l)
+        ultimo = max(ultimo, str(l.get("atualizado_em") or ""))
+    if ultimo:
+        try:
+            q = datetime.fromisoformat(ultimo)
+            if q.tzinfo is None:
+                q = q.replace(tzinfo=BRT)
+            out["fresco"] = (datetime.now(BRT) - q) <= timedelta(hours=FRESCOR_CONECTO_H)
+        except ValueError:
+            pass
+    out["ultimo"] = ultimo
+    print(f"  Conecto: {sum(len(v) for v in out['sm'].values())} SM e "
+          f"{sum(len(v) for v in out['rota'].values())} rota(s) · última gravação "
+          f"{ultimo[:16] or '—'}{'' if out['fresco'] else ' (PARADA)'}.")
+    return out
+
+
+def do_dia(linhas: list, dia: date, antes: int = 1) -> list:
+    """Linhas com data entre D-antes e D (SM aberta na véspera vale)."""
+    ini = (dia - timedelta(days=antes)).isoformat()
+    return [l for l in linhas if ini <= str(l.get("data") or "")[:10] <= dia.isoformat()]
+
+
+def check_rota(placa: str, dia: date, conecto: dict | None) -> dict:
+    if conecto is None:
+        return chk("sem_dado", "aguardando integração com o Conecto")
+    achados = sorted(do_dia(conecto["rota"].get(norm_placa(placa), []), dia),
+                     key=lambda l: str(l.get("mensagem_em")))
+    if achados:
+        l = achados[0]
+        quando = str(l.get("mensagem_em") or "")[:16].replace("T", " ")
+        return chk("ok", f"rota enviada {quando[5:]}",
+                   [f"{x.get('grupo')}: {str(x.get('mensagem_em'))[:16].replace('T', ' ')}"
+                    f" · {x.get('autor') or ''} · {x.get('trecho') or ''}" for x in achados[:4]])
+    if not conecto["fresco"]:
+        return chk("sem_dado", "leitura dos grupos parada",
+                   [f"Última gravação da rotina: {conecto.get('ultimo') or '—'}"])
+    return chk("falha", "sem rota no grupo do motorista",
+               ["Nenhuma mensagem de rota encontrada no grupo da placa."])
+
+
+def sm_no_grupo(placa: str, dia: date, conecto: dict | None) -> list:
+    if not conecto:
+        return []
+    return do_dia(conecto["sm"].get(norm_placa(placa), []), dia)
+
+
 def posicao(placa: str, krona: dict | None) -> dict | None:
     if not krona:
         return None
@@ -494,12 +576,19 @@ def gr_3c(placa: str, motorista: str) -> bool:
 
 
 def check_sm(cafe: bool, manifestos: list[str], esl: dict | None,
-             placa: str = "", motorista: str = "", pos: dict | None = None) -> dict:
+             placa: str = "", motorista: str = "", pos: dict | None = None,
+             sms: list | None = None, conecto_ok: bool = False) -> dict:
     rastreio = []
+    sms = sms or []
+    if sms:
+        nums = sorted({str(s.get("sme")) for s in sms if s.get("sme")})
+        rastreio.append("SM no grupo INTEGRACAO - MANDALOG: " + ", ".join(nums))
     if pos:
         rastreio.append(f"Krona: última posição {pos['quando'][:16].replace('T', ' ')}"
                         f" ({pos['idade_h']} h) · {pos['endereco'] or 's/ endereço'}")
     if not cafe:
+        if sms:
+            return chk("ok", "SM " + ", ".join(sorted({str(s.get('sme')) for s in sms})), rastreio)
         return chk("sem_dado", "regra de SM definida só para o café", rastreio)
     if gr_3c(placa, motorista):
         return chk("ok", "GR 3C (GUEP) · monitoramento Trafegus",
@@ -509,13 +598,22 @@ def check_sm(cafe: bool, manifestos: list[str], esl: dict | None,
         return chk("sem_dado", "valor da carga indisponível (ESL não conectado)", rastreio)
     valores = [esl[m]["valor_nf"] for m in manifestos if m in esl]
     if not valores:
+        if sms:
+            return chk("ok", "SM " + ", ".join(sorted({str(s.get('sme')) for s in sms})), rastreio)
         return chk("sem_dado", "valor da carga não consta no ESL", rastreio)
     total = sum(valores)
     v = f"R$ {total:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
     if total <= LIMITE_SM:
         return chk("ok", f"não exige SM ({v})", rastreio, valor=total)
-    det = ["Conferência da SM postada no grupo aguarda a integração com o "
-           "Conecto. Confirme no grupo INTEGRACAO - MANDALOG."] + rastreio
+    if sms:
+        return chk("ok", f"SM {', '.join(sorted({str(s.get('sme')) for s in sms}))}"
+                   f" · carga {v}", rastreio, valor=total, exige=True)
+    if conecto_ok:
+        return chk("falha", f"exige SM · carga {v} · sem SM no grupo",
+                   ["Nenhuma SME da placa no grupo INTEGRACAO - MANDALOG."] + rastreio,
+                   valor=total, exige=True)
+    det = ["Leitura dos grupos indisponível agora: confirme a SM no grupo "
+           "INTEGRACAO - MANDALOG."] + rastreio
     if not pos:
         return chk("falha", f"exige SM · carga {v} · sem posição na Krona", det,
                    valor=total, exige=True)
@@ -618,6 +716,8 @@ def main() -> None:
     esl = carregar_esl(hoje)
     extra = extras_ocorrencia()
     krona = carregar_krona()
+    conecto = carregar_conecto()
+    conecto_ok = bool(conecto and conecto["fresco"])
 
     # ---- café: um veículo por (data, placa)
     grupos: dict[tuple, list] = defaultdict(list)
@@ -657,8 +757,11 @@ def main() -> None:
                 "documentos": docs,
                 "gr": check_gr(placa, motorista, dia, manifestos, gr_placa, gr_nome, esl),
                 "sm": check_sm(True, manifestos, esl, placa, motorista,
-                               posicao(placa, krona)),
-                "rota": chk("sem_dado", "aguardando integração com o Conecto"),
+                               posicao(placa, krona), sm_no_grupo(placa, dia, conecto),
+                               conecto_ok),
+                "rota": (chk("ok", "veículo ainda não saiu · rota é conferida até a saída")
+                         if sit == "programado" and not check_rota(placa, dia, conecto)["estado"] == "ok"
+                         else check_rota(placa, dia, conecto)),
                 "sac": (chk("ok", "veículo ainda não saiu")
                         if sit == "programado" else check_sac(nfs, passado)),
                 "ocorrencia": check_ocorrencia(nfs, extra, passado),
@@ -697,8 +800,9 @@ def main() -> None:
                 "documentos": docs,
                 "gr": check_gr(norm_placa(placa), motorista, dia, manifestos,
                                gr_placa, gr_nome, esl),
-                "sm": chk("sem_dado", "conferência de SM aguarda integração"),
-                "rota": chk("sem_dado", "aguardando integração com o Conecto"),
+                "sm": check_sm(False, manifestos, esl, placa, motorista,
+                               posicao(placa, krona), sm_no_grupo(placa, dia, conecto)),
+                "rota": check_rota(placa, dia, conecto),
                 "sac": chk("sem_dado", "acompanhamento por viagem, sem NF a NF"),
                 "ocorrencia": chk("sem_dado", "sem coluna de ocorrência na aba"),
             },
@@ -721,7 +825,7 @@ def main() -> None:
             "greenmile": bool((cafe.get("greenmile") or {}).get("disponivel", True)),
             "esl": esl is not None,
             "gr_planilha": bool(gr_placa or gr_nome),
-            "conecto": False,
+            "conecto": conecto_ok,
             "krona": krona is not None,
         },
         "limite_sm": LIMITE_SM,
