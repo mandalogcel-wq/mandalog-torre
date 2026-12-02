@@ -290,6 +290,54 @@ def buscar_nome(por_nome: dict, motorista: str) -> list:
 
 
 # ----------------------------------------------------------------------- ESL
+def esl_paginado(relatorio: str, search: dict, rotulo: str) -> list | None:
+    """Todas as linhas de um relatório do Data Export do ESL.
+
+    A API devolve no máximo 100 linhas por página, por maior que seja o `per`
+    pedido (descoberto em 02/12/2026: o robô lia só a página 1 e achava que o
+    relatório 378 vinha "incompleto"). Por isso pagina até vir página vazia ou
+    menor que 100. Pausa entre páginas e repete após 429: o limite do ESL é
+    apertado.
+    """
+    tok = os.environ.get("ESL_TOKEN", "").strip()
+    if not tok:
+        return None
+    todas, pagina = [], 1
+    while pagina <= 80:
+        corpo = json.dumps({"search": search, "page": str(pagina), "per": "100"}).encode()
+        linhas = None
+        for tentativa in range(5):
+            req = urllib.request.Request(
+                f"https://mandalog.eslcloud.com.br/api/analytics/reports/{relatorio}/data",
+                data=corpo, method="GET",
+                headers={"Authorization": f"Bearer {tok}",
+                         "Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=120) as r:
+                    linhas = json.loads(r.read().decode("utf-8"))
+                break
+            except urllib.error.HTTPError as e:
+                if e.code == 429 and tentativa < 4:
+                    time.sleep(6 * (tentativa + 1))
+                    continue
+                print(f"  aviso: ESL ({rotulo}) respondeu HTTP {e.code} na página "
+                      f"{pagina} — seguindo sem.")
+                return None
+            except Exception as e:  # noqa: BLE001
+                print(f"  aviso: ESL ({rotulo}) indisponível ({e.__class__.__name__}).")
+                return None
+        if isinstance(linhas, dict):
+            linhas = linhas.get("data") or []
+        if not linhas:
+            break
+        todas.extend(linhas)
+        if len(linhas) < 100:
+            break
+        pagina += 1
+        time.sleep(2)
+    return todas
+
+
 def carregar_esl(hoje: date) -> dict | None:
     """Relatório 378 (manifestos) do ESL, indexado pelo número do manifesto.
 
@@ -302,33 +350,10 @@ def carregar_esl(hoje: date) -> dict | None:
               "saem só da planilha.")
         return None
     inicio = hoje - timedelta(days=JANELA_DIAS + 2)
-    corpo = json.dumps({"search": {"manifests": {
-        "service_date": f"{inicio.isoformat()} - {hoje.isoformat()}"}},
-        "page": "1", "per": "1000"}).encode()
-    for tentativa in range(4):
-        req = urllib.request.Request(
-            "https://mandalog.eslcloud.com.br/api/analytics/reports/378/data",
-            data=corpo, method="GET",
-            headers={"Authorization": f"Bearer {tok}",
-                     "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=90) as r:
-                linhas = json.loads(r.read().decode("utf-8"))
-            break
-        except urllib.error.HTTPError as e:
-            if e.code == 429 and tentativa < 3:
-                time.sleep(8 * (tentativa + 1))
-                continue
-            print(f"  aviso: ESL respondeu HTTP {e.code} — seguindo sem ESL.")
-            return None
-        except Exception as e:  # noqa: BLE001
-            print(f"  aviso: ESL indisponível ({e.__class__.__name__}) — "
-                  "seguindo sem ESL.")
-            return None
-    else:
+    linhas = esl_paginado("378", {"manifests": {
+        "service_date": f"{inicio.isoformat()} - {hoje.isoformat()}"}}, "manifestos")
+    if linhas is None:
         return None
-    if isinstance(linhas, dict):
-        linhas = linhas.get("data") or []
 
     def num(v):
         try:
@@ -370,40 +395,10 @@ def carregar_fretes_esl(hoje: date) -> dict | None:
     if not tok:
         return None
     inicio = hoje - timedelta(days=JANELA_DIAS + 3)
-    fretes, pagina = [], 1
-    while pagina <= 20:
-        corpo = json.dumps({"search": {"freights": {
-            "service_at": f"{inicio.isoformat()} - {hoje.isoformat()}"}},
-            "page": str(pagina), "per": "1000"}).encode()
-        linhas = None
-        for tentativa in range(4):
-            req = urllib.request.Request(
-                "https://mandalog.eslcloud.com.br/api/analytics/reports/6060/data",
-                data=corpo, method="GET",
-                headers={"Authorization": f"Bearer {tok}",
-                         "Content-Type": "application/json"})
-            try:
-                with urllib.request.urlopen(req, timeout=120) as r:
-                    linhas = json.loads(r.read().decode("utf-8"))
-                break
-            except urllib.error.HTTPError as e:
-                if e.code == 429 and tentativa < 3:
-                    time.sleep(8 * (tentativa + 1))
-                    continue
-                print(f"  aviso: ESL (fretes) respondeu HTTP {e.code} — seguindo sem.")
-                return None
-            except Exception as e:  # noqa: BLE001
-                print(f"  aviso: ESL (fretes) indisponível ({e.__class__.__name__}).")
-                return None
-        if isinstance(linhas, dict):
-            linhas = linhas.get("data") or []
-        if not linhas:
-            break
-        fretes.extend(linhas)
-        if len(linhas) < 1000:
-            break
-        pagina += 1
-        time.sleep(4)
+    fretes = esl_paginado("6060", {"freights": {
+        "service_at": f"{inicio.isoformat()} - {hoje.isoformat()}"}}, "fretes")
+    if fretes is None:
+        return None
     por_nf, por_mft = defaultdict(list), defaultdict(list)
     for r in fretes:
         def num(v):
