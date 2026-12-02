@@ -139,6 +139,13 @@ def main() -> None:
         rel["operacional"] = json.loads(op.read_text(encoding="utf-8"))
     hoje = datetime.now(BRT).date()
     faixa = f"{hoje - timedelta(days=1)} - {hoje}"
+    ini30 = (hoje - timedelta(days=30)).isoformat()
+    rel["esl_6699"] = [esl_bruto("6699", c) for c in (
+        {"search": {"manifests": {"service_date": f"{ini30} - {hoje}"}}, "page": "1", "per": "100"},
+    )]
+    rel["esl_6283"] = [esl_bruto("6283", c) for c in (
+        {"search": {"manifests": {"service_date": f"{ini30} - {hoje}"}}, "page": "1", "per": "100"},
+    )]
     rel["esl_6060"] = [] and [esl_bruto("6060", c) for c in (
         {"search": {"freights": {"service_at": faixa}}, "page": "1", "per": "5"},
         {"search": {"freights": {"service_date": faixa}}, "page": "1", "per": "5"},
