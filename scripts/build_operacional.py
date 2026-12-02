@@ -503,6 +503,7 @@ def carregar_krona() -> dict | None:
 
 
 # ------------------------------------------------------------------ Conecto
+API_TORRE: dict = {}    # payload da API da torre (n8n), lido uma vez
 FRESCOR_CONECTO_H = 3   # a rotina roda de hora em hora; 3 h sem gravar = parada
 
 
@@ -524,6 +525,7 @@ def carregar_conecto() -> dict | None:
     except Exception as e:  # noqa: BLE001
         print(f"  aviso: API da torre indisponível para o Conecto ({e.__class__.__name__}).")
         return None
+    API_TORRE["payload"] = payload
     linhas = payload.get("conecto")
     if linhas is None:
         print("  aviso: API da torre ainda não expõe a tabela torre_conecto.")
@@ -609,6 +611,48 @@ def sm_no_grupo(placa: str, dia: date, conecto: dict | None) -> list:
     if not conecto:
         return []
     return do_dia(conecto["sm"].get(norm_placa(placa), []), dia)
+
+
+def posicoes_gm() -> dict:
+    """Última posição do GreenMile por placa (tabela torre_gm_posicoes)."""
+    out = {}
+    agora = datetime.now(BRT)
+    for p in (API_TORRE.get("payload") or {}).get("posicoes", []) or []:
+        placa = norm_placa(p.get("placa") or "")
+        try:
+            lat, lon = float(p.get("lat")), float(p.get("lon"))
+        except (TypeError, ValueError):
+            continue
+        quando = str(p.get("data_posicao") or "")
+        try:
+            q = datetime.fromisoformat(quando.replace("Z", "+00:00"))
+            if q.tzinfo is None:
+                q = q.replace(tzinfo=BRT)
+            idade = round((agora - q).total_seconds() / 3600, 1)
+        except ValueError:
+            idade = None
+        atual = out.get(placa)
+        if atual and (atual["idade_h"] or 1e9) <= (idade or 1e9):
+            continue
+        out[placa] = {"quando": quando, "idade_h": idade, "endereco": "",
+                      "lat": lat, "lon": lon, "kmh": p.get("velocidade_kmh") or 0,
+                      "ignicao": None, "fonte": "GreenMile"}
+    return out
+
+
+def melhor_posicao(placa: str, krona: dict | None, gm: dict) -> dict | None:
+    """A mais recente entre Krona (rastreador) e GreenMile (app do motorista)."""
+    c = []
+    k = posicao(placa, krona)
+    if k:
+        c.append(dict(k, fonte="Krona"))
+    g = gm.get(norm_placa(placa))
+    if g:
+        c.append(g)
+    c = [x for x in c if x.get("lat") is not None and x.get("lon") is not None]
+    if not c:
+        return None
+    return min(c, key=lambda x: x["idade_h"] if x["idade_h"] is not None else 1e9)
 
 
 def posicao(placa: str, krona: dict | None) -> dict | None:
@@ -902,6 +946,8 @@ def main() -> None:
     extra = extras_ocorrencia()
     krona = carregar_krona()
     conecto = carregar_conecto()
+    gm_pos = posicoes_gm()
+    print(f"  GreenMile: {len(gm_pos)} placas com posição.")
     conecto_ok = bool(conecto and conecto["fresco"])
 
     # ---- café: um veículo por (data, placa)
@@ -941,7 +987,7 @@ def main() -> None:
             "nfs": len(nfs), "contagem": dict(cont),
             "peso_kg": round(sum(n.get("peso_kg") or 0 for n in nfs), 1),
             "gr_3c": gr_3c(placa, motorista),
-            "posicao": posicao(placa, krona),
+            "posicao": melhor_posicao(placa, krona, gm_pos),
             "checks": {
                 "documentos": docs,
                 "gr": check_gr(placa, motorista, dia, manifestos, gr_placa, gr_nome,
@@ -995,7 +1041,7 @@ def main() -> None:
             "situacao": ("pendente" if passado else "em_rota") if abertas else "finalizado",
             "nfs": len(vs), "contagem": {},
             "trecho": f"{vs[0].get('origem', '')} → {vs[0].get('destino', '')}",
-            "posicao": posicao(placa, krona),
+            "posicao": melhor_posicao(placa, krona, gm_pos),
             "checks": {
                 "documentos": docs,
                 "gr": check_gr(norm_placa(placa), motorista, dia, manifestos,
