@@ -171,7 +171,7 @@ def main() -> None:
         frota.append({
             "placa": p,
             "tipo": reg["tipo"] or (vh or {}).get("perfil", ""),
-            "dono": {"aggregate": "Agregado", "own": "Frota própria"}.get(reg["dono"], reg["dono"] or ""),
+            "dono": {"aggregate": "Agregado", "company": "Frota própria", "own": "Frota própria", "independent": "Terceiro"}.get(reg["dono"], reg["dono"] or ""),
             "vinculo_motorista": cf.get("vinculo", ""),
             "motorista": max(reg["motoristas"], key=reg["motoristas"].get) if reg["motoristas"]
                          else (vh or {}).get("motorista", ""),

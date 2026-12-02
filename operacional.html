@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>Torre operacional · Mandalog</title>
+<title>Radar Mandalog · Torre de Controle</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <!-- Leaflet: mesmo do index.html. Se não carregar, a aba Mapa avisa e a lista segue. -->
@@ -96,12 +96,98 @@ tr.det td{background:#FAFBFC;padding:12px 16px 16px}
 .neg{color:var(--falha)} .pos{color:var(--ok)}
 .prog-sim{color:var(--ok);font-weight:600} .prog-nao{color:var(--falha);font-weight:600}
 .aviso-frota{background:var(--alerta-bg);color:var(--alerta);padding:8px 12px;border-radius:6px;font-size:13px;margin-bottom:10px}
+
+/* ===== Radar Mandalog · tema central de comando (dez/2026) =====
+   Escuro, com a frota da Mandalog ao fundo em baixa opacidade. Tudo que é cor
+   passa pelos tokens abaixo; as regras seguintes só sobrescrevem o que estava
+   com cor fixa no tema claro. */
+:root{
+  --navy:#0E1A30; --navy-2:#16233F; --laranja:#EE7623;
+  --paper:#070E1C; --surface:rgba(17,28,48,.86); --surface-2:rgba(22,35,63,.92); --rule:#22314D;
+  --ink:#E7ECF4; --ink-2:#A6B2C7; --ink-3:#6C7A92;
+  --ok:#2FC184; --ok-bg:rgba(47,193,132,.14); --alerta:#F2A93B; --alerta-bg:rgba(242,169,59,.14);
+  --falha:#FF5A64; --falha-bg:rgba(255,90,100,.14); --sd:#8390A6; --sd-bg:rgba(131,144,166,.14);
+}
+body{background:var(--paper);color:var(--ink)}
+body::before{content:"";position:fixed;inset:0;z-index:-2;
+  background:url(assets/frota-bg.jpg) center 35%/cover no-repeat;opacity:.13;filter:grayscale(.35) contrast(1.05)}
+body::after{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
+  background:radial-gradient(1200px 600px at 15% -10%,rgba(238,118,35,.10),transparent 60%),
+             linear-gradient(180deg,rgba(7,14,28,.35),rgba(7,14,28,.92) 55%);}
+.topo{background:linear-gradient(180deg,rgba(14,26,48,.92),rgba(14,26,48,.70));backdrop-filter:blur(6px);
+  border-bottom:2px solid var(--laranja);padding:14px 24px 12px;position:sticky;top:0;z-index:1000;
+  box-shadow:0 8px 30px rgba(0,0,0,.35)}
+.topo-in{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+.marca{background:#fff;border-radius:10px;padding:6px 12px;display:flex;align-items:center;box-shadow:0 2px 10px rgba(0,0,0,.25)}
+.marca img{height:38px;display:block}
+.titulo{flex:1;min-width:220px}
+h1{letter-spacing:.02em;font-size:clamp(26px,3vw,36px)}
+.sub{color:rgba(231,236,244,.6)}
+.relogio{display:flex;flex-direction:column;align-items:flex-end;gap:2px}
+.relogio b{font:600 26px/1 "IBM Plex Mono",monospace;color:#fff;letter-spacing:.04em}
+.meta-topo{font:11px "IBM Plex Mono",monospace;color:var(--ink-3)}
+.aovivo{font:600 10px "IBM Plex Mono",monospace;letter-spacing:.16em;color:var(--ok);display:flex;align-items:center;gap:6px}
+.aovivo i{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 0 rgba(47,193,132,.7);animation:pulso 1.8s infinite}
+@keyframes pulso{0%{box-shadow:0 0 0 0 rgba(47,193,132,.6)}70%{box-shadow:0 0 0 9px rgba(47,193,132,0)}100%{box-shadow:0 0 0 0 rgba(47,193,132,0)}}
+@media (prefers-reduced-motion:reduce){.aovivo i{animation:none}}
+.fontes{margin-top:10px}
+.fonte{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08);color:var(--ink-2)}
+.fonte.off{background:rgba(238,118,35,.12);border-color:rgba(238,118,35,.35);color:#F7B27E}
+.card,.tabela,.abas,.vista,select,input[type=search],.porta{background:var(--surface);border-color:var(--rule);color:var(--ink);backdrop-filter:blur(4px)}
+.card{border-radius:10px;padding:12px 14px;transition:transform .15s,border-color .15s}
+.card:hover{transform:translateY(-1px);border-color:#34466A}
+.card b{font-size:32px;color:#fff}
+.card b.falha{color:var(--falha)} .card b.alerta{color:var(--alerta)}
+.card span{color:var(--ink-3);text-transform:uppercase;font:600 10px "IBM Plex Mono",monospace;letter-spacing:.08em}
+.abas button,.vista button{color:var(--ink-2)}
+.abas button.on{background:var(--navy-2);color:#fff;box-shadow:inset 0 -2px 0 var(--laranja)}
+.vista button.on{background:var(--laranja);color:#fff}
+th{background:var(--surface-2);color:var(--ink-3);border-bottom:1px solid var(--rule)}
+td{border-bottom:1px solid rgba(34,49,77,.7)}
+tr.v:hover td{background:rgba(238,118,35,.06)}
+tr.det td{background:rgba(10,18,34,.75)}
+.mot{color:#fff}
+.meta{color:var(--ink-2)}
+.c{color:var(--ink)} .c.falha{color:var(--falha)} .c.sem_dado{color:var(--sd)}
+.ok i{background:var(--ok);box-shadow:0 0 6px rgba(47,193,132,.6)}
+.alerta i{background:var(--alerta);box-shadow:0 0 6px rgba(242,169,59,.6)}
+.falha i{background:var(--falha);box-shadow:0 0 6px rgba(255,90,100,.7)}
+.sem_dado i{background:#56637A}
+.det-grid h4.ok{color:var(--ok)} .det-grid h4.alerta{color:var(--alerta)} .det-grid h4.falha{color:var(--falha)} .det-grid h4.sem_dado{color:var(--sd)}
+.porta{border-radius:12px;margin-top:12vh;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.porta label{color:var(--ink)}
+.porta input{background:rgba(7,14,28,.8);border-color:var(--rule);color:#fff}
+.porta button{background:var(--laranja)}
+.legenda,.rodape,.mapinfo{color:var(--ink-3)}
+#mapa{border-color:var(--rule);background:#0B1322}
+#mapa .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.82) contrast(.92) saturate(.55)}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:#111C30;color:var(--ink)}
+.leaflet-popup-content .meta{color:var(--ink-2)}
+.leaflet-container a{color:var(--laranja)}
+.pin{border-color:#0B1322}
+.uso .barra-u,.cal span{background:#22314D}
+.cal span.o{background:rgba(255,90,100,.45)}
+.aviso-frota{background:var(--alerta-bg);color:var(--alerta);border:1px solid rgba(242,169,59,.3)}
+.tag{background:var(--sd-bg);color:var(--ink-2)} .tag.pend{background:var(--falha-bg);color:var(--falha)}
+a{color:var(--laranja)}
+::selection{background:rgba(238,118,35,.35)}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
 <header class="topo">
-  <h1>Torre <em>operacional</em> · Mandalog</h1>
-  <div class="sub" id="sub">Conformidade dos veículos em rota · uso interno</div>
+  <div class="topo-in">
+    <div class="marca"><img src="assets/mandalog.png" alt="Mandalog Operações Logísticas"></div>
+    <div class="titulo">
+      <h1>Radar <em>Mandalog</em></h1>
+      <div class="sub" id="sub">Torre de controle operacional · conformidade, frota e resultado</div>
+    </div>
+    <div class="relogio">
+      <span class="aovivo"><i></i>AO VIVO</span>
+      <b id="relogio">--:--</b>
+      <span class="meta-topo" id="atualizado">aguardando dados</span>
+    </div>
+  </div>
   <div class="fontes" id="fontes"></div>
 </header>
 
@@ -287,7 +373,8 @@ function render(){
   document.getElementById('vlista').hidden = vista !== 'lista';
   document.getElementById('vmapa').hidden = vista !== 'mapa';
   document.getElementById('vfrota').hidden = vista !== 'frota';
-  for(const id of ['resumo']) document.getElementById(id).hidden = vista === 'frota';
+  document.getElementById('resumo').style.display = vista === 'frota' ? 'none' : '';
+  document.getElementById('soPend').parentElement.style.display = vista === 'frota' ? 'none' : '';
   document.getElementById('abas').style.display = vista === 'frota' ? 'none' : '';
   if(vista === 'frota') desenharFrota();
   document.querySelectorAll('#vista button').forEach(b => b.classList.toggle('on', b.dataset.v === vista));
@@ -355,6 +442,8 @@ function desenharMapa(lista){
   if(typeof L === 'undefined'){ info.textContent = 'Mapa indisponível (não carregou a biblioteca de mapas).'; return; }
   if(!MAPA){
     MAPA = L.map('mapa').setView([-22.8, -47.5], 7);
+    // OpenStreetMap com filtro escuro no CSS (.leaflet-tile-pane): o tema de
+    // central de comando sem depender de provedor de mapa com chave de API.
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
       {maxZoom:18, attribution:'© OpenStreetMap'}).addTo(MAPA);
   }
@@ -382,7 +471,15 @@ function desenharMapa(lista){
     'cor = pior farol do veículo · esmaecido = posição com mais de 12 h';
 }
 
+function relogio(){
+  const el = document.getElementById('relogio');
+  if(el) el.textContent = new Date().toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'});
+}
+relogio(); setInterval(relogio, 15000);
+
 function montar(){
+  const at = document.getElementById('atualizado');
+  if(at && BASE.gerado_em) at.textContent = 'dados de ' + new Date(BASE.gerado_em).toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'});
   const f = BASE.fontes || {};
   const nomes = [['planilha','Planilha'],['greenmile','GreenMile'],['gr_planilha','GR (planilha + Pamcary)'],['esl','ESL'],['krona','Krona (posição)'],['conecto','Grupos WhatsApp (Conecto)']];
   document.getElementById('fontes').innerHTML = nomes.map(([k, n]) =>
