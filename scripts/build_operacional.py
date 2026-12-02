@@ -344,9 +344,15 @@ def check_gr(placa: str, motorista: str, dia: date, manifestos: list[str],
     libs = list(gr_placa.get(placa, [])) + buscar_nome(gr_nome, motorista)
     valor = sum(esl[m]["valor_nf"] for m in manifestos if m in esl) if esl else 0.0
     if esl:
-        for m in manifestos:
-            e = esl.get(m)
-            if e and (e["protocolo_gr"] or e["validade_gr"]):
+        # O protocolo de GR é do cadastro do motorista no ESL e vem em todo
+        # manifesto dele. Vale o do próprio manifesto e, se ele não constar no
+        # relatório, o de qualquer outro manifesto da mesma placa ou motorista.
+        nm = norm_nome(motorista)
+        for num_m, e in esl.items():
+            if not (num_m in manifestos or (placa and e["placa"] == placa)
+                    or (nm and norm_nome(e["motorista"]) == nm)):
+                continue
+            if e["protocolo_gr"] or e["validade_gr"]:
                 libs.append({"gr": "ESL (cadastro do motorista)",
                              "codigo": str(e["protocolo_gr"]),
                              "validade": e["validade_gr"], "status": "",
