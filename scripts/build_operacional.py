@@ -567,8 +567,17 @@ def extras_ocorrencia() -> dict:
 def saiu(nfs: list[dict]) -> bool:
     """Há sinal de que o veículo saiu: alguma NF com desfecho ou movimento no
     GreenMile. Sem isso, no dia, ele está programado (carregando ou na fila)."""
-    return any(n["classe"] != "semapont" or n.get("gm_status") or
-               n.get("gm_partida") or n.get("gm_chegada") for n in nfs)
+    # PENDING no GreenMile é rota carregada no sistema, não veículo na rua —
+    # contar isso como saída esvaziava a aba de programados.
+    for n in nfs:
+        if n["classe"] in ("entregue", "reentregar", "devolucao"):
+            return True
+        if n.get("gm_partida") or n.get("gm_chegada") or n.get("gm_status") == "IN_PROGRESS":
+            return True
+        if n.get("sac_origem", "planilha") == "planilha" and n.get("sac") and \
+                n["classe"] == "andamento":
+            return True   # SAC apontou trânsito na planilha (EM ROTA etc.)
+    return False
 
 
 def situacao(nfs: list[dict], passado: bool) -> str:
