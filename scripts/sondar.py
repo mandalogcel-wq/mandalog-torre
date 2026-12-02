@@ -83,6 +83,28 @@ def frota(abas: list[dict], vals_por_titulo: dict) -> list[dict]:
     return res
 
 
+def esl_bruto(relatorio: str, corpo: dict) -> dict:
+    import time
+    tok = os.environ.get("ESL_TOKEN", "").strip()
+    req = urllib.request.Request(
+        f"https://mandalog.eslcloud.com.br/api/analytics/reports/{relatorio}/data",
+        data=json.dumps(corpo).encode(), method="GET",
+        headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"})
+    time.sleep(6)
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            d = json.loads(r.read().decode())
+        rows = d if isinstance(d, list) else d.get("data", d)
+        n = len(rows) if isinstance(rows, list) else None
+        return {"corpo": corpo, "total": n,
+                "campos": sorted(rows[0].keys()) if n else None,
+                "amostra": rows[:3] if n else rows}
+    except urllib.error.HTTPError as e:
+        return {"corpo": corpo, "http": e.code, "erro": e.read().decode("utf-8", "replace")[:600]}
+    except Exception as e:  # noqa: BLE001
+        return {"corpo": corpo, "erro": repr(e)}
+
+
 def esl(relatorio: str, tabela: str, dias: int = 2) -> dict:
     tok = os.environ.get("ESL_TOKEN", "").strip()
     if not tok:
@@ -111,6 +133,14 @@ def main() -> None:
     rel = {"em": datetime.now(BRT).isoformat(timespec="seconds"),
            "planilha": planilha(), "esl_378": esl("378", "manifests")}
     rel["frota"] = frota(rel["planilha"], VALS)
+    hoje = datetime.now(BRT).date()
+    faixa = f"{hoje - timedelta(days=1)} - {hoje}"
+    rel["esl_6060"] = [esl_bruto("6060", c) for c in (
+        {"search": {"freights": {"service_at": faixa}}, "page": "1", "per": "5"},
+        {"search": {"freights": {"service_date": faixa}}, "page": "1", "per": "5"},
+        {"search": {"freights": {"invoices_number": "575314"}}, "page": "1", "per": "5"},
+        {"page": "1", "per": "3"},
+    )]
     with open(os.environ["SAIDA"], "w", encoding="utf-8") as f:
         json.dump(rel, f, ensure_ascii=False)
     print("sondagem concluída; resultado cifrado no artefato.")
