@@ -24,6 +24,24 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install --quiet gspread google-auth
+      # Roda o mesmo pipeline da torre operacional (sem cifrar nem publicar)
+      # para a sondagem poder devolver o detalhe dos veículos, cifrado.
+      - name: Montar torre operacional (local)
+        env:
+          SHEET_ID:          ${{ secrets.SHEET_ID }}
+          GOOGLE_SA_JSON:    ${{ secrets.GOOGLE_SA_JSON }}
+          N8N_WEBHOOK_URL:   ${{ secrets.N8N_WEBHOOK_URL }}
+          N8N_WEBHOOK_TOKEN: ${{ secrets.N8N_WEBHOOK_TOKEN }}
+          KRONA_EMPRESA:     ${{ secrets.KRONA_EMPRESA }}
+          KRONA_USUARIO:     ${{ secrets.KRONA_USUARIO }}
+          KRONA_SENHA:       ${{ secrets.KRONA_SENHA }}
+          ESL_TOKEN:         ${{ secrets.ESL_TOKEN }}
+        run: |
+          python3 scripts/baixar_planilha.py > /dev/null
+          python3 scripts/build_data.py > /dev/null
+          python3 scripts/mesclar_greenmile.py > /dev/null || true
+          python3 scripts/mesclar_krona.py > /dev/null || true
+          python3 scripts/build_operacional.py > /dev/null || true
       - name: Sondar
         env:
           SHEET_ID:       ${{ secrets.SHEET_ID }}

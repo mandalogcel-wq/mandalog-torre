@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import urllib.request
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 import gspread
@@ -131,11 +132,14 @@ def esl(relatorio: str, tabela: str, dias: int = 2) -> dict:
 
 def main() -> None:
     rel = {"em": datetime.now(BRT).isoformat(timespec="seconds"),
-           "planilha": planilha(), "esl_378": esl("378", "manifests")}
+           "planilha": planilha(), "esl_378": {"pulado": "nao usado"}}
     rel["frota"] = frota(rel["planilha"], VALS)
+    op = Path(__file__).resolve().parent.parent / "data" / "operacional.json"
+    if op.exists():
+        rel["operacional"] = json.loads(op.read_text(encoding="utf-8"))
     hoje = datetime.now(BRT).date()
     faixa = f"{hoje - timedelta(days=1)} - {hoje}"
-    rel["esl_6060"] = [esl_bruto("6060", c) for c in (
+    rel["esl_6060"] = [] and [esl_bruto("6060", c) for c in (
         {"search": {"freights": {"service_at": faixa}}, "page": "1", "per": "5"},
         {"search": {"freights": {"service_date": faixa}}, "page": "1", "per": "5"},
         {"search": {"freights": {"invoices_number": "575314"}}, "page": "1", "per": "5"},
