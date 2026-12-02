@@ -1,9 +1,38 @@
 {
   "_comentario": "Veículos dedicados e frotas acompanhados na aba 'Frota dedicada' da torre operacional. Só placas: custos (motorista, diesel) ficam no secret FROTA_CUSTOS, nunca aqui — o repositório é público.",
-  "dias_uteis": [0, 1, 2, 3, 4, 5],
+  "dias_uteis": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
   "janela_dias": 30,
-  "placas": ["BSF1284", "EGJ0B09", "DJM6I11", "IRD2J42", "CLU0415", "BWQ5135", "DBB7I31",
-             "OCT3B27", "HWD6886", "FDL6D77", "CZX3E53", "FFU6H75", "FQO2J95", "BZC2490",
-             "HBN1A09", "CBR6C42", "CDL5A39", "BWA1A03", "KOP9F85", "IAI3F21", "BPG8H46",
-             "SUP9B16", "SSX7A52", "SWU2D97", "SVL4J89", "SWU0J23"]
+  "placas": [
+    "BSF1284",
+    "EGJ0B09",
+    "DJM6I11",
+    "IRD2J42",
+    "CLU0415",
+    "BWQ5135",
+    "DBB7I31",
+    "OCT3B27",
+    "HWD6886",
+    "FDL6D77",
+    "FFU6H75",
+    "BZC2490",
+    "HBN1A09",
+    "CBR6C42",
+    "CDL5A39",
+    "BWA1A03",
+    "KOP9F85",
+    "IAI3F21",
+    "BPG8H46",
+    "SUP9B16",
+    "SSX7A52",
+    "SWU2D97",
+    "SVL4J89",
+    "SWU0J23"
+  ]
 }
