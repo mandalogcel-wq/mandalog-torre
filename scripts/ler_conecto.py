@@ -121,6 +121,23 @@ def motorista_do_grupo(nome: str, placas: list[str]) -> str:
     return re.sub(r"[^A-Z ]", " ", s).split("|")[0].strip()
 
 
+def avisar_falha(msg: str) -> None:
+    """E-mail pelo workflow 'Torre · Alerta de Falha' do n8n (o mesmo do robô).
+    Chave recusada não derruba a torre — por isso precisa de aviso ativo."""
+    url = os.environ.get("N8N_ALERTA_URL", "").strip()
+    tok = os.environ.get("N8N_WEBHOOK_TOKEN", "").strip()
+    if not (url and tok):
+        return
+    corpo = json.dumps({"job": "Leitura do Conecto (API)", "mensagem": msg,
+                        "run_url": os.environ.get("RUN_URL", "")}).encode()
+    try:
+        urllib.request.urlopen(urllib.request.Request(
+            url, data=corpo, method="POST",
+            headers={"X-Torre-Token": tok, "Content-Type": "application/json"}), timeout=30)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def main() -> None:
     chave = os.environ.get("CONECTO_API_KEY", "").strip()
     if not chave:
@@ -165,6 +182,10 @@ def main() -> None:
                            since=(hoje - timedelta(days=7)).isoformat(), limit=100)
     except urllib.error.HTTPError as e:
         print(f"  aviso: Conecto respondeu HTTP {e.code} ao listar grupos — nada lido.")
+        if e.code in (401, 403):
+            avisar_falha("A API do Conecto recusou a chave (HTTP %s). Verifique se a chave "
+                         "CONECTO_API_KEY venceu ou foi revogada em Configurações › "
+                         "Organização › API do Conecto." % e.code)
         return
     lidos = 0
     for g in grupos:

@@ -98,6 +98,9 @@ jobs:
       - name: Ler grupos do Conecto
         env:
           CONECTO_API_KEY: ${{ secrets.CONECTO_API_KEY }}
+          N8N_ALERTA_URL:   ${{ secrets.N8N_ALERTA_URL }}
+          N8N_WEBHOOK_TOKEN: ${{ secrets.N8N_WEBHOOK_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python3 scripts/ler_conecto.py || echo "aviso - Conecto não lido"
 
