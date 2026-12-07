@@ -92,6 +92,15 @@ jobs:
       # veículo em rota — documentos, GR, SM, rota, SAC e ocorrência. O ESL é
       # opcional: sem ESL_TOKEN ou com o ESL fora, as checagens que dependem
       # dele saem "sem dado" e o resto publica. Nunca derruba o robô.
+      # Grupos de WhatsApp pela API do Conecto (chave só leitura no secret
+      # CONECTO_API_KEY): SM da Krona, SM postada no grupo, rota adiantada e
+      # cadastro de grupos. Grava data/conecto.json (fora do repositório).
+      - name: Ler grupos do Conecto
+        env:
+          CONECTO_API_KEY: ${{ secrets.CONECTO_API_KEY }}
+        run: |
+          python3 scripts/ler_conecto.py || echo "aviso - Conecto não lido"
+
       - name: Gerar a torre operacional
         env:
           ESL_TOKEN: ${{ secrets.ESL_TOKEN }}

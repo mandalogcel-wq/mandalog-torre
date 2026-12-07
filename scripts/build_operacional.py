@@ -526,22 +526,31 @@ def carregar_conecto() -> dict | None:
     Devolve {"sm": {placa: [linhas]}, "rota": {placa: [linhas]}, "fresco": bool}
     ou None se a API não respondeu.
     """
+    # Fonte principal desde 07/12/2026: a API do Conecto, lida pelo próprio
+    # robô (ler_conecto.py → data/conecto.json). A tabela torre_conecto do
+    # n8n, alimentada pela antiga rotina na nuvem, fica como reserva.
+    linhas = []
+    local = DADOS / "conecto.json"
+    if local.exists():
+        try:
+            linhas = json.loads(local.read_text(encoding="utf-8")).get("linhas") or []
+        except ValueError:
+            linhas = []
     url = os.environ.get("N8N_WEBHOOK_URL", "").strip()
     tok = os.environ.get("N8N_WEBHOOK_TOKEN", "").strip()
-    if not (url and tok):
-        print("  aviso: N8N_WEBHOOK_URL/TOKEN ausentes — sem dado do Conecto.")
-        return None
-    try:
-        req = urllib.request.Request(url, headers={"X-Torre-Token": tok})
-        with urllib.request.urlopen(req, timeout=60) as r:
-            payload = json.loads(r.read().decode("utf-8"))
-    except Exception as e:  # noqa: BLE001
-        print(f"  aviso: API da torre indisponível para o Conecto ({e.__class__.__name__}).")
-        return None
+    payload = {}
+    if url and tok:
+        try:
+            req = urllib.request.Request(url, headers={"X-Torre-Token": tok})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                payload = json.loads(r.read().decode("utf-8"))
+        except Exception as e:  # noqa: BLE001
+            print(f"  aviso: API da torre (n8n) indisponível ({e.__class__.__name__}).")
     API_TORRE["payload"] = payload
-    linhas = payload.get("conecto")
-    if linhas is None:
-        print("  aviso: API da torre ainda não expõe a tabela torre_conecto.")
+    if not linhas:
+        linhas = payload.get("conecto") or []
+    if not linhas and not local.exists() and "conecto" not in payload:
+        print("  aviso: sem dado do Conecto (nem API nem n8n).")
         return None
     out = {"sm": defaultdict(list), "rota": defaultdict(list),
            "grupo": defaultdict(list), "fresco": False}
