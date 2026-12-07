@@ -169,7 +169,16 @@ jobs:
             echo "Nada mudou."
           else
             git commit -m "dados: atualização automática $(TZ=America/Sao_Paulo date '+%d/%m %H:%M')"
-            git pull --rebase --autostash && git push
+            # Duas rodadas podem se cruzar (07/12/2026: conflito em todos os
+            # .enc). Dado cifrado não se mescla: vale o desta rodada, que é o
+            # mais novo (-X theirs, no rebase, é o commit que está sendo
+            # reaplicado). Tenta até 3 vezes antes de desistir.
+            for i in 1 2 3; do
+              if git pull --rebase -X theirs --autostash && git push; then break; fi
+              git rebase --abort 2>/dev/null || true
+              echo "aviso: conflito ao publicar, tentativa $i"; sleep 5
+              [ "$i" = 3 ] && exit 1
+            done
           fi
 
       # Depois do commit, de propósito: uma indisponibilidade da Z-API não pode
