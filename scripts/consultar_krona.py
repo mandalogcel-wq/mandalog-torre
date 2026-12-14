@@ -89,7 +89,10 @@ def linhas(conteudo) -> list[dict]:
     out = []
     for el in conteudo.iter():
         tag = el.tag.split("}")[-1]
-        if tag.startswith("Table") and len(el):
+        # <Table>, <Table1>… (DataSet) e <Driver>, <Car>… (listas de cadastro):
+        # registro = elemento cujos filhos são todos folhas.
+        if len(el) and all(len(ch) == 0 for ch in el) and tag not in ("Retorno",) and (
+                tag.startswith("Table") or tag in ("Driver", "Car", "Veiculo", "Motorista")):
             out.append({c.tag.split("}")[-1]: (c.text or "").strip() for c in el})
     return out
 
