@@ -635,6 +635,107 @@ def sm_no_grupo(placa: str, dia: date, conecto: dict | None) -> list:
     return do_dia(conecto["sm"].get(norm_placa(placa), []), dia)
 
 
+# Liberação de GR consultada direto na Krona (findDriverCar): placa ->
+# {"motorista": {...} | None, "veiculo": {...} | None}. Mais confiável que as
+# abas da planilha, que ficam desatualizadas (14/12/2026: checklist "vencido"
+# em março na planilha, veículo sem restrição e válido até 2027 na Krona).
+KRONA_GR: dict[str, dict] = {}
+
+
+def _iso(v: str) -> str:
+    return (v or "")[:10] if re.match(r"\d{4}-\d{2}-\d{2}", v or "") else ""
+
+
+def consultar_krona_gr(pares: list[tuple[str, str]]) -> None:
+    """Para cada placa (com o motorista do dia, se houver), consulta a
+    liberação do motorista e do veículo na Krona. O CPF vem do cadastro de
+    motoristas da própria Krona (Drivers), casado pelo nome."""
+    import xml.etree.ElementTree as ET
+    emp, sen = os.environ.get("KRONA_EMPRESA", ""), os.environ.get("KRONA_SENHA", "")
+    if not (emp and sen) or not pares:
+        return
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import mesclar_krona as mk
+    except Exception:  # noqa: BLE001
+        return
+    cpf_por_nome: dict[str, str] = {}
+    txt = mk.soap("Drivers", f"<Empresa>{emp}</Empresa><Senha>{sen}</Senha>", timeout=90)
+    if txt:
+        try:
+            for d in ET.fromstring(txt).iter("Driver"):
+                nome = norm_nome(re.sub(r"^\d+\s*", "", d.findtext("Motorista") or ""))
+                cpf = (d.findtext("CPF") or "").strip()
+                if nome and re.fullmatch(r"\d{3}\.\d{3}\.\d{3}-\d{2}", cpf):
+                    cpf_por_nome[nome] = cpf
+        except ET.ParseError:
+            pass
+
+    def cpf_de(motorista: str) -> str:
+        n = norm_nome(motorista)
+        if not n:
+            return ""
+        if n in cpf_por_nome:
+            return cpf_por_nome[n]
+        partes = n.split()
+        for k, c in cpf_por_nome.items():
+            kp = k.split()
+            if len(partes) > 1 and kp and kp[0] == partes[0] and kp[-1] == partes[-1]:
+                return c
+        return ""
+
+    feitos = com_mot = 0
+    vistos: dict[str, str] = {}
+    for placa, mot in pares:
+        placa = norm_placa(placa)
+        if not re.fullmatch(r"[A-Z]{3}\d[A-Z0-9]\d{2}", placa):
+            continue
+        cpf = cpf_de(mot)
+        if placa in vistos and (vistos[placa] or not cpf):
+            continue
+        vistos[placa] = cpf
+        r = mk.soap("findDriverCar", f"<Empresa>{emp}</Empresa><Senha>{sen}</Senha>"
+                    f"<Motorista>{cpf}</Motorista><Placa>{placa}</Placa>", timeout=30)
+        feitos += 1
+        if not r:
+            continue
+        r = re.sub(r"^\s*<\?xml[^>]*>", "", r).strip()
+        try:
+            b = ET.fromstring(r if r.startswith("<Board") else f"<x>{r}</x>")
+        except ET.ParseError:
+            continue
+        rd, rc = b.find(".//RetDriver"), b.find(".//RetCar")
+        res = {"motorista": None, "veiculo": None}
+        if rd is not None and (rd.findtext("MotoristaID") or "0") not in ("", "0"):
+            res["motorista"] = {"nome": rd.findtext("Motorista") or "",
+                                "liberacao": rd.findtext("Liberacao") or "",
+                                "validade": _iso(rd.findtext("DataVencimento") or rd.findtext("Datavencimento") or "")}
+            com_mot += 1
+        if rc is not None and (rc.findtext("VeiculoID") or "0") not in ("", "0"):
+            res["veiculo"] = {"status": (rc.findtext("Status") or "").strip(),
+                              "liberacao": rc.findtext("Liberacao") or "",
+                              "validade": _iso(rc.findtext("Vencimento") or "")}
+        KRONA_GR[placa] = res
+    print(f"  Krona GR: {feitos} consultas · {com_mot} motoristas liberados · "
+          f"{sum(1 for v in KRONA_GR.values() if v['veiculo'])} veículos com cadastro "
+          f"({len(cpf_por_nome)} motoristas no cadastro).")
+
+
+def veiculo_restrito(placa: str) -> str:
+    v = (KRONA_GR.get(norm_placa(placa)) or {}).get("veiculo")
+    st = sem_acento((v or {}).get("status", ""))
+    return v["status"] if v and st and "NAO POSSUI" not in st else ""
+
+
+def libs_krona(placa: str) -> list[dict]:
+    k = KRONA_GR.get(norm_placa(placa)) or {}
+    m = k.get("motorista")
+    if not m:
+        return []
+    return [{"gr": "Krona", "codigo": m["liberacao"], "validade": m["validade"],
+             "status": "liberado na Krona (consulta direta)", "fonte": "Krona API"}]
+
+
 def posicoes_gm() -> dict:
     """Última posição do GreenMile por placa (tabela torre_gm_posicoes)."""
     out = {}
@@ -757,7 +858,11 @@ def check_gr(placa: str, motorista: str, dia: date, manifestos: list[str],
              gr_placa: dict, gr_nome: dict, esl: dict | None, valor: float = 0.0) -> dict:
     """GR: basta Krona OU Pamcary vigente (regra de 02/12/2026). GUEP é a GR da
     3 Corações e só vale para veículo que roda na GR 3C."""
-    libs = list(gr_placa.get(placa, [])) + buscar_nome(gr_nome, motorista)
+    libs = list(gr_placa.get(placa, [])) + buscar_nome(gr_nome, motorista) + libs_krona(placa)
+    restr = veiculo_restrito(placa)
+    if restr:
+        return chk("falha", "veículo com restrição na Krona",
+                   [f"Krona (veículo {norm_placa(placa)}): {restr}"])
     if not gr_3c(placa, motorista):
         libs = [l for l in libs if not l["gr"].upper().startswith("GUEP")]
     if esl:
@@ -829,13 +934,20 @@ def vencimentos(placa: str, motorista: str, gr_placa: dict, gr_nome: dict,
                 esl: dict | None) -> list[dict]:
     """Validade de cada liberação (Krona e Pamcary, separadas) e do checklist.
     Pega, por GR, a validade mais distante não bloqueada."""
-    libs = list(gr_placa.get(placa, [])) + buscar_nome(gr_nome, motorista)
+    libs = list(gr_placa.get(placa, [])) + buscar_nome(gr_nome, motorista) + libs_krona(placa)
     out = []
     for nome in ("Krona", "Pamcary"):
         vs = [l["validade"] for l in libs if l["gr"].startswith(nome)
               and l["validade"] and not l.get("bloqueio")]
         if vs:
             out.append({"tipo": f"GR {nome}", "validade": max(vs)})
+    kv = (KRONA_GR.get(norm_placa(placa)) or {}).get("veiculo")
+    if kv and kv.get("validade"):
+        # Liberação do veículo na Krona (consulta direta) substitui o checklist
+        # da planilha, que fica desatualizado.
+        out.append({"tipo": "Veículo Krona", "validade": kv["validade"],
+                    "status": kv.get("status", "")})
+        return out
     ck = CHECKLIST.get(norm_placa(placa))
     if ck and ck.get("validade"):
         out.append({"tipo": "Checklist Krona", "validade": ck["validade"],
@@ -988,6 +1100,21 @@ def main() -> None:
     fretes = carregar_fretes_esl(hoje)
     extra = extras_ocorrencia()
     krona = carregar_krona()
+    # Pares (placa, motorista) do período, mais a frota dedicada, para a
+    # consulta de liberação na Krona.
+    pares = []
+    for n in cafe.get("notas", []):
+        if n.get("data") and inicio.isoformat() <= n["data"] <= hoje.isoformat() and n.get("placa"):
+            pares.append((n["placa"], n.get("motorista") or ""))
+    for v in viagens:
+        if v.get("data") and inicio.isoformat() <= v["data"] <= hoje.isoformat() and v.get("placa"):
+            pares.append((v["placa"], v.get("motorista") or ""))
+    try:
+        cfg = json.loads((RAIZ / "config" / "frota_monitorada.json").read_text(encoding="utf-8"))
+        pares += [(p, "") for p in cfg.get("placas", [])]
+    except (OSError, ValueError):
+        pass
+    consultar_krona_gr(pares)
     conecto = carregar_conecto()
     gm_pos = posicoes_gm()
     print(f"  GreenMile: {len(gm_pos)} placas com posição.")
@@ -1127,8 +1254,10 @@ def main() -> None:
             "gr_planilha": bool(gr_placa or gr_nome),
             "conecto": conecto_ok,
             "krona": krona is not None,
+            "krona_gr": bool(KRONA_GR),
         },
         "limite_sm": LIMITE_SM,
+        "krona_gr": KRONA_GR,
         "veiculos": veiculos,
     }
     SAIDA.write_text(json.dumps(saida, ensure_ascii=False, indent=1), encoding="utf-8")

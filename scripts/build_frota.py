@@ -145,6 +145,7 @@ def main() -> None:
                 prog_hoje[p].add(m["cliente"])
 
     GR = bo.carregar_gr()   # liberações e checklist para os vencimentos
+    bo.KRONA_GR.update(op_kgr := (json.loads(SAIDA.read_text(encoding="utf-8")).get("krona_gr") or {}))
 
     # Posição e situação de hoje, vindas da torre operacional
     veic_hoje = {bo.norm_placa(v["placa"]): v for v in op.get("veiculos", [])
