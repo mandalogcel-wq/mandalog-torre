@@ -10,6 +10,10 @@ on:
       placas:
         description: "Placas separadas por vírgula"
         required: true
+      motoristas:
+        description: "Nomes de motoristas (opcional), separados por vírgula"
+        required: false
+        default: ""
       chave_publica_b64:
         description: "Chave pública RSA (PEM em base64) para cifrar o resultado"
         required: true
@@ -32,6 +36,7 @@ jobs:
           KRONA_USUARIO: ${{ secrets.KRONA_USUARIO }}
           KRONA_SENHA:   ${{ secrets.KRONA_SENHA }}
           PLACAS:        ${{ inputs.placas }}
+          MOTORISTAS:    ${{ inputs.motoristas }}
           SAIDA:         ${{ runner.temp }}/krona.json
         run: python3 scripts/consultar_krona.py
       - name: Cifrar

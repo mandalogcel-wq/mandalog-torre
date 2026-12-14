@@ -143,6 +143,44 @@ def main() -> None:
                            "bruto": (r.get("xml") or "")[:2500]}
         rel["findcar"][p] = tent
 
+    # Motoristas (liberação de GR na Krona): cadastro completo (Drivers),
+    # filtrado pelos nomes pedidos; para cada CPF achado, FindDriver (com e sem
+    # máscara — a API só aceita com máscara) e findDriverCar/findDriverCarProp
+    # com cada placa pedida.
+    nomes = [n.strip().upper() for n in re.split(r"[,;]+", os.environ.get("MOTORISTAS", "")) if n.strip()]
+    if nomes:
+        r = chamar("Drivers", {"Empresa": emp, "Senha": sen})
+        c = resultado(r, "Drivers")
+        todos = linhas(c)
+        def casa(reg):
+            txt = " ".join(str(v).upper() for v in reg.values())
+            return any(all(p in txt for p in n.split()) for n in nomes)
+        achados = [x for x in todos if casa(x)]
+        rel["drivers"] = {"http": r.get("http"), "erro": r.get("erro"), "total": len(todos),
+                          "campos": sorted(todos[0].keys()) if todos else [],
+                          "achados": achados,
+                          "bruto_ini": (c[:1500] if isinstance(c, str) else None)}
+        cpfs = set()
+        for a in achados:
+            for k, v in a.items():
+                if "CPF" in k.upper() and v:
+                    cpfs.add(str(v))
+        rel["motorista"] = {}
+        for cpf in sorted(cpfs):
+            dig = re.sub(r"\D", "", cpf)
+            masc = f"{dig[:3]}.{dig[3:6]}.{dig[6:9]}-{dig[9:]}" if len(dig) == 11 else cpf
+            item = {}
+            for forma in sorted({dig, masc}):
+                r = chamar("FindDriver", {"Empresa": emp, "Senha": sen, "CPFMotorista": forma})
+                item[f"FindDriver {forma}"] = (r.get("xml") or r.get("erro") or "")[-1500:]
+                for p in sorted(placas) or [""]:
+                    r = chamar("findDriverCar", {"Empresa": emp, "Senha": sen, "Motorista": forma, "Placa": p})
+                    item[f"findDriverCar {forma} {p}"] = (r.get("xml") or r.get("erro") or "")[-2500:]
+                    r = chamar("findDriverCarProp", {"Empresa": emp, "Senha": sen, "Cpf_CNPJ": forma,
+                                                     "Placa": p, "PMot": "1", "MatrizID": ""})
+                    item[f"findDriverCarProp {forma} {p}"] = (r.get("xml") or r.get("erro") or "")[-2500:]
+            rel["motorista"][masc] = item
+
     with open(os.environ.get("SAIDA", "krona.json"), "w", encoding="utf-8") as f:
         json.dump(rel, f, ensure_ascii=False, indent=1)
     print("consulta concluída; resultado cifrado no artefato.")
