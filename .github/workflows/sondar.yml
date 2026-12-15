@@ -36,6 +36,7 @@ jobs:
           KRONA_USUARIO:     ${{ secrets.KRONA_USUARIO }}
           KRONA_SENHA:       ${{ secrets.KRONA_SENHA }}
           ESL_TOKEN:         ${{ secrets.ESL_TOKEN }}
+          FROTA_CUSTOS:      ${{ secrets.FROTA_CUSTOS }}
         run: |
           python3 scripts/baixar_planilha.py > /dev/null
           python3 scripts/build_data.py > /dev/null
