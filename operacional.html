@@ -527,7 +527,7 @@ function desenharFrota(){
       <td class="num">${f.modo_custo === 'contrato'
           ? `${brl(f.pedagio)}<div class="meta">pedágio · ESL ${brl(f.custo_viagem)} (ref.)</div>`
           : `${brl(f.custo_viagem)}${f.pedagio ? `<div class="meta">pedágio ${brl(f.pedagio)}</div>` : ''}`}</td>
-      <td class="num">${f.custo_fixo_informado || f.diesel_esl ? brl(fixo) : '<span class="meta">não informado</span>'}${f.valor_mensal ? `<div class="meta">${f.modo_custo === 'contrato' ? 'contrato' : 'frota'} ${brl(f.valor_mensal)}/mês</div>` : ''}</td>
+      <td class="num">${f.custo_fixo_informado || f.diesel_esl ? brl(fixo) : '<span class="meta">não informado</span>'}${f.valor_mensal ? `<div class="meta">${f.modo_custo === 'contrato' ? 'contrato' : 'frota'} ${brl(f.valor_mensal)}/mês · sem diesel, pedágio e descarga</div>` : ''}</td>
       <td class="num ${f.resultado < 0 ? 'neg' : 'pos'}">${brl(f.resultado)}</td>
       <td class="num ${f.margem != null && f.margem < 0 ? 'neg' : ''}">${pct(f.margem)}</td>
       <td class="num">${f.km_30d ? f.km_30d.toLocaleString('pt-BR') : '—'}${f.km_30d && f.receita ? `<div class="meta">${brl(f.receita / f.km_30d)}/km</div>` : ''}</td></tr>`;

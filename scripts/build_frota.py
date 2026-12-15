@@ -174,10 +174,11 @@ def main() -> None:
         valor_mensal = num(cf.get("valor_mensal"))
         cad = cadastro.get(p, {})
         dedicado = cad.get("contratacao") == "DEDICADO"
-        # Dedicado: o valor mensal do contrato É o custo do veículo; o frete
-        # lançado no manifesto do ESL é a forma de pagar esse contrato e não é
-        # somado de novo (só pedágio e diesel). Frota própria: valor mensal
-        # (veículo + motorista CLT/PX) + o que houver de custo no manifesto.
+        # Valor mensal = custo Mandalog do veículo, LÍQUIDO de diesel, pedágio
+        # e descarga (definição da operação em 15/12/2026); esses três entram
+        # à parte, quando houver fonte. Dedicado: o frete do manifesto do ESL
+        # não é somado ao contrato (contaria duas vezes) — só pedágio e diesel.
+        # Frota própria: valor mensal + o que houver de custo no manifesto.
         modo = "contrato" if (dedicado and valor_mensal) else "soma"
         custo_fixo = (valor_mensal or (motorista_mes + diesel_mes)) * fator
         custo_total = (pedagio if modo == "contrato" else custo_viagem) + diesel_esl + custo_fixo
