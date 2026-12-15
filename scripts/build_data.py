@@ -273,6 +273,37 @@ def data_iso(v: str) -> str:
     return f"{ano}-{mes}-{d}"
 
 
+# Guarulhos: colunas localizadas pelo NOME do cabeçalho, ainda por posição.
+# Em 15/12/2026 a operação inseriu "GR SM" e "NUMERO DA SM" depois de
+# MANIFESTO, tudo andou duas casas e a data de saída virou texto — Guarulhos
+# sumiu da torre. O cabeçalho tem nomes repetidos (CARREGAMENTO duas vezes),
+# por isso não é csv.DictReader: aqui se resolve nome → índice, com ordem de
+# ocorrência para os repetidos, e se cai no mapa fixo se faltar coluna-chave.
+CABECALHO_GRU = {
+    "emissao": ("EMITIDO", 1), "manifesto": ("MANIFESTO", 1), "gr_sm": ("GR SM", 1),
+    "sm_num": ("NUMERO DA SM", 1), "data_saida": ("DATA SAIDA", 1),
+    "origem": ("CARREGAMENTO", 1), "saida_num": ("CARREGAMENTO", 2),
+    "status": ("STATUS", 1), "cod_cliente": ("COD CLIENTE", 1), "plano": ("PLANO", 1),
+    "cliente": ("CLIENTE", 1), "nf": ("NF", 1), "peso": ("PESO", 1), "cidade": ("CIDADE", 1),
+    "motorista": ("MOTORISTA", 1), "placa": ("PLACA", 1),
+    "perfil_cobranca": ("PERFIL COBRANCA", 1), "status_sac": ("STATUS SAC", 1),
+    "greenmile": ("GREENMILE", 1), "canhoto": ("CANHOTO", 1),
+}
+ESSENCIAIS_GRU = ("data_saida", "plano", "nf", "placa", "status_sac")
+
+
+def colunas_por_cabecalho(cab: list[str], mapa: dict) -> dict | None:
+    norm = [sem_acento(re.sub(r"\s+", " ", c or "")).strip() for c in cab]
+    out = {}
+    for campo, (nome, ordem) in mapa.items():
+        achados = [i for i, c in enumerate(norm) if c == nome]
+        if len(achados) >= ordem:
+            out[campo] = achados[ordem - 1]
+    if not all(k in out for k in ESSENCIAIS_GRU):
+        return None
+    return out
+
+
 def ler_csv(caminho: Path) -> tuple[list[dict], list[str]]:
     notas: list[dict] = []
     avisos: list[str] = []
@@ -292,6 +323,15 @@ def ler_csv(caminho: Path) -> tuple[list[dict], list[str]]:
 
     if not linhas:
         return notas, [f"{caminho.name}: arquivo vazio"]
+
+    if caminho.stem == "cafe-gru":
+        achado = colunas_por_cabecalho(linhas[0], CABECALHO_GRU)
+        if achado:
+            col = achado
+            largura = max(col.values())
+        else:
+            avisos.append(f"{caminho.name}: cabeçalho sem as colunas-chave "
+                          f"({', '.join(ESSENCIAIS_GRU)}) — usando posições fixas")
 
     for i, linha in enumerate(linhas[1:], start=2):
         if len(linha) <= largura:
@@ -361,6 +401,9 @@ def ler_csv(caminho: Path) -> tuple[list[dict], list[str]]:
             "gm_ok": "ELETR" in sem_acento(get("greenmile")),
             "emitido": sem_acento(get("emissao")) == "EMITIDO",
             "canhoto": get("canhoto"),
+            # SM registrada na própria planilha (só Guarulhos, desde 15/12/2026).
+            "gr_sm": get("gr_sm"),
+            "sm_num": re.sub(r"\D", "", get("sm_num")),
         })
 
     if sem_meso:

@@ -629,6 +629,12 @@ def rota_programado(c: dict, sit: str) -> dict:
     return c
 
 
+def sm_planilha(nfs: list[dict]) -> list[dict]:
+    """SM registrada na própria planilha (coluna NUMERO DA SM, Guarulhos)."""
+    nums = sorted({n.get("sm_num") for n in nfs if n.get("sm_num")})
+    return [{"sme": x, "grupo": "planilha (NUMERO DA SM)"} for x in nums]
+
+
 def sm_no_grupo(placa: str, dia: date, conecto: dict | None) -> list:
     if not conecto:
         return []
@@ -967,7 +973,7 @@ def check_sm(cafe: bool, manifestos: list[str], esl: dict | None,
     sms = sms or []
     if sms:
         nums = sorted({str(s.get("sme")) for s in sms if s.get("sme")})
-        rastreio.append("SM no grupo INTEGRACAO - MANDALOG: " + ", ".join(nums))
+        rastreio.append("SM registrada (grupos do Conecto ou planilha): " + ", ".join(nums))
     if pos:
         rastreio.append(f"Krona: última posição {pos['quando'][:16].replace('T', ' ')}"
                         f" ({pos['idade_h']} h) · {pos['endereco'] or 's/ endereço'}")
@@ -1054,6 +1060,14 @@ def extras_ocorrencia() -> dict:
         if arq not in cache:
             cache[arq] = ler_csv(RAW / f"{arq}.csv")
         cols = OCORRENCIA_COL.get(arq, OCORRENCIA_COL["padrao"])
+        if arq == "cafe-gru" and cache[arq]:
+            # Guarulhos pelo nome do cabeçalho (colunas inseridas em 15/12/2026).
+            cab = [sem_acento(re.sub(r"\s+", " ", c)) for c in cache[arq][0]]
+            pos = {n: cab.index(n) for n in ("RETORNO/DIVERGENCIA", "PROTOCOLO", "STATUS NOTA") if n in cab}
+            if "RETORNO/DIVERGENCIA" in pos:
+                cols = {"numero": pos["RETORNO/DIVERGENCIA"],
+                        "numero_reserva": pos.get("PROTOCOLO", -1),
+                        "status_nota": pos.get("STATUS NOTA", -1)}
         for i, l in enumerate(cache[arq], start=1):
             if i == 1:
                 continue
@@ -1164,7 +1178,7 @@ def main() -> None:
                                esl, valor),
                 "sm": sm_programado(check_sm(True, manifestos, esl, placa, motorista,
                                              posicao(placa, krona),
-                                             sm_no_grupo(placa, dia, conecto),
+                                             sm_no_grupo(placa, dia, conecto) + sm_planilha(nfs),
                                              conecto_ok, valor), sit),
                 "rota": rota_programado(check_rota(placa, dia, conecto), sit),
                 "sac": (chk("ok", "veículo ainda não saiu")
