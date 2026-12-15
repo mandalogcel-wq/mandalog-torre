@@ -265,7 +265,7 @@ a{color:var(--laranja)}
         <thead><tr>
           <th style="width:210px">Placa · motorista</th><th>Utilização (30 d)</th><th>Hoje / amanhã</th>
           <th style="text-align:right">Faturamento</th><th style="text-align:right">Custo viagem</th>
-          <th style="text-align:right">Diesel + motorista</th><th style="text-align:right">Resultado</th>
+          <th style="text-align:right">Custo fixo (contrato / frota)</th><th style="text-align:right">Resultado</th>
           <th style="text-align:right">Margem</th><th style="text-align:right">KM</th>
         </tr></thead>
         <tbody id="frota-linhas"></tbody>
@@ -483,9 +483,10 @@ function desenharFrota(){
       if(d < de || d > ate) continue;
       rec += x[0]; cv += x[1]; ped += x[2]; km += x[3]; dsl += x[4]; nm += x[5];
     }
-    const fixo = ((f.motorista_mes || 0) + (f.diesel_mes || 0)) * nDias / 30;
+    const fixo = (f.valor_mensal || ((f.motorista_mes || 0) + (f.diesel_mes || 0))) * nDias / 30;
     const usados = (f.usados || []).filter(d => d >= de && d <= ate);
-    const custo = cv + dsl + fixo;
+    // Dedicado com contrato: o frete do manifesto paga o contrato, não soma de novo.
+    const custo = (f.modo_custo === 'contrato' ? ped : cv) + dsl + fixo;
     return Object.assign({}, f, {
       receita: rec, custo_viagem: cv, pedagio: ped, km_30d: Math.round(km), diesel_esl: dsl,
       custo_fixo: fixo, manifestos_30d: nm, resultado: rec - custo, margem: rec ? (rec - custo) / rec : null,
@@ -503,7 +504,7 @@ function desenharFrota(){
   const ociososTot = V.reduce((a, f) => a + f.ociosos.length, 0);
   const rot = `${brDate(de)} a ${brDate(ate)}`;
   document.getElementById('frota-aviso').innerHTML = F.custos_fixos_informados ? '' :
-    '<div class="aviso-frota">Custos de diesel e motorista (CLT/PX) ainda não informados: o resultado considera só o custo de viagem do manifesto.</div>';
+    '<div class="aviso-frota">Valor mensal dos dedicados e da frota ainda não informado: o resultado considera só o custo de viagem do manifesto.</div>';
   const k = [[V.length, 'Veículos monitorados', ''], [pct(usoMed), 'Utilização média', usoMed < .8 ? 'alerta' : ''],
              [semHoje.length, 'Sem programação hoje', semHoje.length ? 'falha' : ''],
              [semAmanha.length, 'Sem programação amanhã', semAmanha.length ? 'alerta' : ''],
@@ -516,14 +517,17 @@ function desenharFrota(){
     const fixo = (f.diesel_esl || 0) + (f.custo_fixo || 0);
     let h = `<tr class="v" data-p="${esc(f.placa)}">
       <td><div class="mot">${esc(f.placa)}</div><div class="meta">${esc(f.motorista || '—')}</div>
-        <div class="meta">${esc([f.tipo, f.dono, f.vinculo_motorista].filter(Boolean).join(' · '))}</div>
+        <div class="meta">${esc([f.tipo, f.dono, f.vinculo_motorista, f.reboque && 'reboque ' + f.reboque].filter(Boolean).join(' · '))}</div>
+        ${f.contrato && !/^assinado/i.test(f.contrato) ? `<div class="meta"><span class="prog-nao">Contrato: ${esc(f.contrato)}</span></div>` : ''}
         <div class="meta">${esc(f.clientes.join(', '))}</div>${vencTxt(f.vencimentos)}</td>
       <td><div class="uso"><div class="barra-u"><i style="width:${Math.round((f.utilizacao||0)*100)}%;background:${corUso(f.utilizacao)}"></i></div><b>${pct(f.utilizacao)}</b></div>
         <div class="meta">${f.dias_usados}/${f.dias_uteis} dias úteis · último ${esc(brDate(f.ultimo_uso)) || '—'}</div></td>
       <td>${prog}<div class="meta">${am}</div></td>
       <td class="num">${brl(f.receita)}<div class="meta">${f.manifestos_30d} manif.</div></td>
-      <td class="num">${brl(f.custo_viagem)}${f.pedagio ? `<div class="meta">pedágio ${brl(f.pedagio)}</div>` : ''}</td>
-      <td class="num">${f.custo_fixo_informado || f.diesel_esl ? brl(fixo) : '<span class="meta">não informado</span>'}</td>
+      <td class="num">${f.modo_custo === 'contrato'
+          ? `${brl(f.pedagio)}<div class="meta">pedágio · ESL ${brl(f.custo_viagem)} (ref.)</div>`
+          : `${brl(f.custo_viagem)}${f.pedagio ? `<div class="meta">pedágio ${brl(f.pedagio)}</div>` : ''}`}</td>
+      <td class="num">${f.custo_fixo_informado || f.diesel_esl ? brl(fixo) : '<span class="meta">não informado</span>'}${f.valor_mensal ? `<div class="meta">${f.modo_custo === 'contrato' ? 'contrato' : 'frota'} ${brl(f.valor_mensal)}/mês</div>` : ''}</td>
       <td class="num ${f.resultado < 0 ? 'neg' : 'pos'}">${brl(f.resultado)}</td>
       <td class="num ${f.margem != null && f.margem < 0 ? 'neg' : ''}">${pct(f.margem)}</td>
       <td class="num">${f.km_30d ? f.km_30d.toLocaleString('pt-BR') : '—'}${f.km_30d && f.receita ? `<div class="meta">${brl(f.receita / f.km_30d)}/km</div>` : ''}</td></tr>`;

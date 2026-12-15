@@ -1,5 +1,5 @@
 {
-  "_comentario": "Veículos dedicados e frotas acompanhados na aba 'Frota dedicada' da torre operacional. Só placas: custos (motorista, diesel) ficam no secret FROTA_CUSTOS, nunca aqui — o repositório é público.",
+  "_comentario": "Veículos dedicados e frota própria acompanhados na aba 'Frota dedicada' da torre. Só placa, reboque, perfil e contratação: valor mensal, proprietário, motorista e status do contrato ficam no secret FROTA_CUSTOS, nunca aqui — o repositório é público.",
   "dias_uteis": [
     0,
     1,
@@ -10,29 +10,197 @@
   ],
   "janela_dias": 30,
   "placas": [
-    "BSF1284",
     "EGJ0B09",
-    "DJM6I11",
     "IRD2J42",
-    "CLU0415",
-    "BWQ5135",
-    "DBB7I31",
     "OCT3B27",
-    "HWD6886",
-    "FDL6D77",
     "FFU6H75",
-    "BZC2490",
+    "CZX3E53",
+    "ICH1I14",
     "HBN1A09",
     "CBR6C42",
-    "CDL5A39",
-    "BWA1A03",
-    "KOP9F85",
+    "HGJ7E66",
+    "DTB8I66",
     "IAI3F21",
+    "DBB7I31",
+    "KOP9F85",
+    "CLU0415",
+    "FDL6D77",
+    "CUA6C37",
+    "BZC2490",
+    "CDL5A39",
+    "BWQ5135",
+    "HWD6886",
     "BPG8H46",
-    "SUP9B16",
+    "DJM6I11",
     "SSX7A52",
-    "SWU2D97",
     "SVL4J89",
-    "SWU0J23"
-  ]
+    "SWU2D97",
+    "SWU0J23",
+    "SUP9B16"
+  ],
+  "veiculos": [
+    {
+      "placa": "EGJ0B09",
+      "reboque": "TIV2D13",
+      "perfil": "CAVALO",
+      "contratacao": "DEDICADO"
+    },
+    {
+      "placa": "IRD2J42",
+      "reboque": "EPU7A09",
+      "perfil": "CAVALO",
+      "contratacao": "DEDICADO"
+    },
+    {
+      "placa": "OCT3B27",
+      "reboque": "TLL4D81",
+      "perfil": "CAVALO",
+      "contratacao": "DEDICADO"
+    },
+    {
+      "placa": "FFU6H75",
+      "reboque": "TLJ6C56",
+      "perfil": "CAVALO",
+      "contratacao": "DEDICADO"
+    },
+    {
+      "placa": "CZX3E53",
+      "reboque": "ANR2B70",
+      "perfil": "CAVALO",
+      "contratacao": "DEDICADO"
+    },
+    {
+      "placa": "ICH1I14",
+      "reboque": "ALH3D10",
+      "perfil": "CAVALO",
+      "contratacao": "DEDICADO"
+    },
+    {
+      "placa": "HBN1A09",
+      "reboque": "CZB4J31",
+      "perfil": "CAVALO",
+      "contratacao": "DEDICADO"
+    },
+    {
+      "placa": "CBR6C42",
+      "reboque": "CPI0D00",
+      "perfil": "CAVALO",
+      "contratacao": "DEDICADO"
+    },
+    {
+      "placa": "HGJ7E66",
+      "reboque": "FWY4H67",
+      "perfil": "CAVALO",
+      "contratacao": "DEDICADO"
+    },
+    {
+      "placa": "DTB8I66",
+      "reboque": "CZB2A57",
+      "perfil": "CAVALO",
+      "contratacao": "DEDICADO"
+    },
+    {
+      "placa": "IAI3F21",
+      "reboque": "TJD7J37",
+      "perfil": "CAVALO TRUCKADO",
+      "contratacao": "DEDICADO"
+    },
+    {
+      "placa": "DBB7I31",
+      "reboque": "BYC6H37",
+      "perfil": "CONJUNTO",
+      "contratacao": "DEDICADO"
+    },
+    {
+      "placa": "KOP9F85",
+      "reboque": "",
+      "perfil": "HR",
+      "contratacao": "DEDICADO"
+    },
+    {
+      "placa": "CLU0415",
+      "reboque": "",
+      "perfil": "MÉDIO",
+      "contratacao": "DEDICADO"
+    },
+    {
+      "placa": "FDL6D77",
+      "reboque": "",
+      "perfil": "MÉDIO",
+      "contratacao": "DEDICADO"
+    },
+    {
+      "placa": "CUA6C37",
+      "reboque": "",
+      "perfil": "MÉDIO",
+      "contratacao": "DEDICADO"
+    },
+    {
+      "placa": "BZC2490",
+      "reboque": "",
+      "perfil": "TOCO",
+      "contratacao": "DEDICADO"
+    },
+    {
+      "placa": "CDL5A39",
+      "reboque": "",
+      "perfil": "TOCO",
+      "contratacao": "DEDICADO"
+    },
+    {
+      "placa": "BWQ5135",
+      "reboque": "",
+      "perfil": "TRUCK",
+      "contratacao": "DEDICADO"
+    },
+    {
+      "placa": "HWD6886",
+      "reboque": "",
+      "perfil": "TRUCKLONG",
+      "contratacao": "DEDICADO"
+    },
+    {
+      "placa": "BPG8H46",
+      "reboque": "",
+      "perfil": "TRUCKLONG",
+      "contratacao": "DEDICADO"
+    },
+    {
+      "placa": "DJM6I11",
+      "reboque": "",
+      "perfil": "VAN",
+      "contratacao": "DEDICADO"
+    },
+    {
+      "placa": "SSX7A52",
+      "reboque": "",
+      "perfil": "MÉDIO / 3/4",
+      "contratacao": "FROTA"
+    },
+    {
+      "placa": "SVL4J89",
+      "reboque": "",
+      "perfil": "MÉDIO / 3/4",
+      "contratacao": "FROTA"
+    },
+    {
+      "placa": "SWU2D97",
+      "reboque": "",
+      "perfil": "MÉDIO / 3/4",
+      "contratacao": "FROTA"
+    },
+    {
+      "placa": "SWU0J23",
+      "reboque": "",
+      "perfil": "MÉDIO / 3/4",
+      "contratacao": "FROTA"
+    },
+    {
+      "placa": "SUP9B16",
+      "reboque": "",
+      "perfil": "MÉDIO / 3/4",
+      "contratacao": "FROTA"
+    }
+  ],
+  "atualizado_em": "2026-12-15"
 }

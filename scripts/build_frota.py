@@ -50,6 +50,12 @@ def main() -> None:
         return
     cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
     placas = [bo.norm_placa(p) for p in cfg["placas"]]
+    # Cadastro (perfil, contratação e reboque) e apelido reboque → cavalo: a
+    # carreta aparece sozinha em manifesto/planilha e conta para o conjunto.
+    cadastro = {bo.norm_placa(v["placa"]): v for v in cfg.get("veiculos", [])}
+    apelido = {bo.norm_placa(v["reboque"]): bo.norm_placa(v["placa"])
+               for v in cfg.get("veiculos", []) if v.get("reboque")}
+    ap = lambda x: apelido.get(x, x)  # noqa: E731
     janela = int(cfg.get("janela_dias", 30))
     uteis_sem = set(cfg.get("dias_uteis", [0, 1, 2, 3, 4, 5]))
     hoje = datetime.now(bo.BRT).date()
@@ -87,7 +93,7 @@ def main() -> None:
         seq = str(r.get("sequence_code"))
         placa = bo.norm_placa(r.get("mft_vie_license_plate") or "")
         ex = extra.get(seq, {})
-        alvo = [placa] + ex.get("reboques", [])
+        alvo = list(dict.fromkeys(ap(x) for x in [placa] + ex.get("reboques", []) if x))
         dia = str(r.get("service_date") or "")[:10]
         for p in alvo:
             if p not in por_placa:
@@ -121,7 +127,7 @@ def main() -> None:
     prog_hoje, prog_amanha = defaultdict(set), defaultdict(set)
     amanha = (hoje + timedelta(days=1)).isoformat()
     for n in cafe.get("notas", []):
-        p = bo.norm_placa(n.get("placa") or "")
+        p = ap(bo.norm_placa(n.get("placa") or ""))
         if p in por_placa and n.get("data"):
             if ini.isoformat() <= n["data"] <= fim.isoformat():
                 por_placa[p]["dias"].add(n["data"])
@@ -131,7 +137,7 @@ def main() -> None:
                 prog_amanha[p].add(n.get("operacao") or "")
     for v in viagens:
         for campo in ("placa", "carreta"):
-            p = bo.norm_placa(v.get(campo) or "")
+            p = ap(bo.norm_placa(v.get(campo) or ""))
             if p in por_placa and v.get("data"):
                 if ini.isoformat() <= v["data"] <= fim.isoformat():
                     por_placa[p]["dias"].add(v["data"])
@@ -165,8 +171,16 @@ def main() -> None:
         fator = janela / 30.0
         motorista_mes = num(cf.get("motorista_mes"))
         diesel_mes = num(cf.get("diesel_mes"))
-        custo_fixo = (motorista_mes + diesel_mes) * fator
-        custo_total = custo_viagem + diesel_esl + custo_fixo
+        valor_mensal = num(cf.get("valor_mensal"))
+        cad = cadastro.get(p, {})
+        dedicado = cad.get("contratacao") == "DEDICADO"
+        # Dedicado: o valor mensal do contrato É o custo do veículo; o frete
+        # lançado no manifesto do ESL é a forma de pagar esse contrato e não é
+        # somado de novo (só pedágio e diesel). Frota própria: valor mensal
+        # (veículo + motorista CLT/PX) + o que houver de custo no manifesto.
+        modo = "contrato" if (dedicado and valor_mensal) else "soma"
+        custo_fixo = (valor_mensal or (motorista_mes + diesel_mes)) * fator
+        custo_total = (pedagio if modo == "contrato" else custo_viagem) + diesel_esl + custo_fixo
         usados = sorted(d for d in reg["dias"] if d in {x.isoformat() for x in dias_uteis})
         ociosos = [d.isoformat() for d in dias_uteis if d.isoformat() not in reg["dias"]]
         ultimo = max(reg["dias"]) if reg["dias"] else ""
@@ -182,11 +196,15 @@ def main() -> None:
             "placa": p,
             "por_dia": {k: [round(x, 2) for x in v] for k, v in sorted(por_dia.items())},
             "motorista_mes": motorista_mes, "diesel_mes": diesel_mes,
-            "tipo": reg["tipo"] or (vh or {}).get("perfil", ""),
-            "dono": {"aggregate": "Agregado", "company": "Frota própria", "own": "Frota própria", "independent": "Terceiro"}.get(reg["dono"], reg["dono"] or ""),
-            "vinculo_motorista": cf.get("vinculo", ""),
-            "motorista": max(reg["motoristas"], key=reg["motoristas"].get) if reg["motoristas"]
-                         else (vh or {}).get("motorista", ""),
+            "valor_mensal": valor_mensal, "modo_custo": modo,
+            "contrato": cf.get("contrato", ""), "proprietario": cf.get("proprietario", ""),
+            "reboque": cad.get("reboque", ""),
+            "tipo": cad.get("perfil") or reg["tipo"] or (vh or {}).get("perfil", ""),
+            "dono": ("Dedicado" if dedicado else "Frota própria") if cad else
+                    {"aggregate": "Agregado", "company": "Frota própria", "own": "Frota própria", "independent": "Terceiro"}.get(reg["dono"], reg["dono"] or ""),
+            "vinculo_motorista": cf.get("vinculo", "") if not dedicado else "",
+            "motorista": cf.get("motorista") or (max(reg["motoristas"], key=reg["motoristas"].get) if reg["motoristas"]
+                         else (vh or {}).get("motorista", "")),
             "clientes": sorted(reg["clientes"], key=reg["clientes"].get, reverse=True)[:3],
             "dias_uteis": len(dias_uteis), "dias_usados": len(usados),
             "utilizacao": round(len(usados) / len(dias_uteis), 3) if dias_uteis else None,
