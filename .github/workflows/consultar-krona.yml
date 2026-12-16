@@ -18,6 +18,10 @@ on:
         description: "Ler também os grupos do Conecto dos últimos N dias (0 = não ler)"
         required: false
         default: "0"
+      krona:
+        description: "Consultar a Krona (sim/nao)"
+        required: false
+        default: "sim"
       chave_publica_b64:
         description: "Chave pública RSA (PEM em base64) para cifrar o resultado"
         required: true
@@ -28,13 +32,14 @@ permissions:
 jobs:
   consultar:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Consultar
+        if: ${{ inputs.krona != 'nao' }}
         env:
           KRONA_EMPRESA: ${{ secrets.KRONA_EMPRESA }}
           KRONA_USUARIO: ${{ secrets.KRONA_USUARIO }}
@@ -61,6 +66,7 @@ jobs:
           mkdir -p saida
           echo "$PUB_B64" | base64 -d > pub.pem
           openssl rand -out chave.bin 32
+          [ -f krona.json ] || echo '{}' > krona.json
           openssl enc -aes-256-cbc -pbkdf2 -salt -in krona.json -out saida/krona.json.enc -pass file:chave.bin
           openssl pkeyutl -encrypt -pubin -inkey pub.pem -pkeyopt rsa_padding_mode:oaep -in chave.bin -out saida/chave.bin.enc
           shred -u krona.json chave.bin
