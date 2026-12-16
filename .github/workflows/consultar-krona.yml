@@ -14,6 +14,10 @@ on:
         description: "Nomes de motoristas (opcional), separados por vírgula"
         required: false
         default: ""
+      conecto_dias:
+        description: "Ler também os grupos do Conecto dos últimos N dias (0 = não ler)"
+        required: false
+        default: "0"
       chave_publica_b64:
         description: "Chave pública RSA (PEM em base64) para cifrar o resultado"
         required: true
@@ -24,7 +28,7 @@ permissions:
 jobs:
   consultar:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -39,6 +43,15 @@ jobs:
           MOTORISTAS:    ${{ inputs.motoristas }}
           SAIDA:         ${{ runner.temp }}/krona.json
         run: python3 scripts/consultar_krona.py
+      - name: Buscar rastreador nos grupos do Conecto
+        if: ${{ inputs.conecto_dias != '0' }}
+        env:
+          CONECTO_API_KEY: ${{ secrets.CONECTO_API_KEY }}
+          PLACAS:          ${{ inputs.placas }}
+          MOTORISTAS:      ${{ inputs.motoristas }}
+          CONECTO_DIAS:    ${{ inputs.conecto_dias }}
+          SAIDA:           ${{ runner.temp }}/krona.json
+        run: python3 scripts/consultar_rastreio.py
       - name: Cifrar
         env:
           PUB_B64: ${{ inputs.chave_publica_b64 }}
